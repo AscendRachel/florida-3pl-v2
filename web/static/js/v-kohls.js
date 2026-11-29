@@ -7,7 +7,7 @@ export async function mount(el, params, ctx) {
     hash: "#returns?tab=kohls",
     heading: "Returns",
     tabs: returnTabs("kohls"),
-    intro: "The Kohl's returns the warehouse keeps by hand. Click a cell to select it (Ctrl+V pastes cells copied from a sheet); double-click or press Enter to type in it.",
+    intro: "The Kohl's returns the warehouse keeps by hand. Click a cell to select it (Ctrl+V pastes cells copied from a sheet, Ctrl+Z undoes your last change); double-click or press Enter to type in it.",
     totalLabel: "KOHL'S RETURNS TOTAL:",
     searchPlaceholder: "Search stock no., SKU, order number, product, notes…",
     list: "/api/kohls",

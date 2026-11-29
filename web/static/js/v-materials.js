@@ -9,7 +9,7 @@ export async function mount(el, params, ctx) {
     hash: "#materials",
     heading: "Materials",
     tabs: "",
-    intro: "The packing materials in the warehouse. Click a cell to select it (Ctrl+V pastes cells copied from a sheet); double-click or press Enter to type in it. Stock Status, Last Stock Update and Updated By fill in by themselves.",
+    intro: "The packing materials in the warehouse. Click a cell to select it (Ctrl+V pastes cells copied from a sheet, Ctrl+Z undoes your last change); double-click or press Enter to type in it. Stock Status, Last Stock Update and Updated By fill in by themselves.",
     totalLabel: "MATERIALS TOTAL:",
     searchPlaceholder: "Search material ID, name, size, notes…",
     list: "/api/materials",

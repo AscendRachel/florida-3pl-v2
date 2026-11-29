@@ -14,6 +14,8 @@ export async function mountSheet(el, ctx, cfg) {
   let sel = null; // the selected cell: { id, k } (k is the column's index in COLS)
   let edit = null; // the cell being typed in: { id, k, input }
   let pop = null; // the open dropdown of a chip cell
+  const history = []; // what Ctrl+Z takes back, newest last: one entry per typed cell or per paste, each a list of { id, k, before, after }
+  let undoing = false;
   const options = (c) => data[c.opts] || [];
   const filterCol = cfg.filter && COLS.find((c) => c.k === cfg.filter.k);
 
@@ -79,11 +81,43 @@ export async function mountSheet(el, ctx, cfg) {
     const same = c.kind === "bool" ? (value ? "TRUE" : "FALSE") === (r[c.k] === "TRUE" ? "TRUE" : "FALSE") : String(value).trim() === (r[c.k] || "");
     if (same) return draw();
     try {
+      const before = r[c.k] || "";
       const out = await api(cfg.prefix + "edit", { id, field: c.k, value });
       Object.assign(r, out.row);
+      remember([{ id, k, before, after: r[c.k] || "" }]);
       knownV = out.v;
     } catch (e) { toast(e.message, "bad"); }
     draw();
+  }
+
+  // ---------- undo (Ctrl+Z): puts back what the cells held before the last change made here
+  function remember(cells) {
+    const changed = cells.filter((x) => x.before !== x.after);
+    if (!changed.length) return;
+    history.push(changed);
+    if (history.length > 50) history.shift();
+  }
+  async function undoLast() {
+    if (undoing) return;
+    const last = history.pop();
+    if (!last) return toast("Nothing to undo.");
+    undoing = true;
+    try {
+      data = await api(cfg.list); // the newest values, so a change someone else made since is not overwritten
+      const same = last.filter((x) => { const r = rowOf(x.id); return r && (r[COLS[x.k].k] || "") === x.after; });
+      if (same.length) {
+        const edits = same.map((x) => ({ id: x.id, field: COLS[x.k].k, value: COLS[x.k].kind === "bool" ? x.before || "FALSE" : x.before }));
+        const out = await api(cfg.prefix + "bulk", { edits, new: [] });
+        for (const r of out.rows) { const old = rowOf(r.id); if (old) Object.assign(old, r); }
+        knownV = out.v;
+      }
+      draw();
+      if (same.length) select(same[0].id, same[0].k);
+      const left = last.length - same.length;
+      if (left) toast(`${same.length ? `Undone, except ${fmt(left)} cell${left === 1 ? "" : "s"}` : "Not undone: it was"} changed again since.`, "bad");
+      else toast("Undone.");
+    } catch (e) { history.push(last); toast(e.message, "bad"); }
+    finally { undoing = false; wrap.focus({ preventScroll: true }); }
   }
 
   // ---------- editing a cell
@@ -164,7 +198,7 @@ export async function mountSheet(el, ctx, cfg) {
   });
   wrap.addEventListener("click", (e) => {
     const box = e.target.closest("td.kc input[type=checkbox]");
-    if (box) { const td = box.closest("td"); e.preventDefault(); saveCell(+td.dataset.id, +td.dataset.k, !box.checked); return; }
+    if (box) { const td = box.closest("td"); e.preventDefault(); saveCell(+td.dataset.id, +td.dataset.k, !box.checked); wrap.focus({ preventScroll: true }); return; }
     const z = e.target.closest("[data-zoom]");
     if (z) {
       const r = rowOf(+z.closest("td").dataset.id), c = COLS[+z.closest("td").dataset.k];
@@ -183,9 +217,11 @@ export async function mountSheet(el, ctx, cfg) {
 
   // ---------- keyboard
   wrap.addEventListener("keydown", (e) => {
-    if (edit || !sel) return;
-    const c = COLS[sel.k], r = rowOf(sel.id);
+    if (edit) return; // while typing in a cell, Ctrl+Z is the browser's own
     const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); return undoLast(); }
+    if (!sel) return;
+    const c = COLS[sel.k], r = rowOf(sel.id);
     if (e.key === "ArrowDown") move(1, 0);
     else if (e.key === "ArrowUp") move(-1, 0);
     else if (e.key === "ArrowLeft") move(0, -1);
@@ -237,7 +273,9 @@ export async function mountSheet(el, ctx, cfg) {
     });
     try {
       const out = await api(cfg.prefix + "bulk", { edits, new: fresh });
+      const was = edits.map((x) => { const k = COLS.findIndex((c) => c.k === x.field); return { id: x.id, k, before: rowOf(x.id)?.[x.field] || "" }; });
       for (const r of out.rows) { const old = rowOf(r.id); if (old) Object.assign(old, r); else data.rows.push(r); }
+      remember(was.map((x) => ({ ...x, after: rowOf(x.id)?.[COLS[x.k].k] || "" })));
       knownV = out.v;
       draw();
       toast(`Pasted ${fmt(grid.length)} row${grid.length === 1 ? "" : "s"}${fresh.length ? `, ${fmt(fresh.length)} new` : ""}.`);
