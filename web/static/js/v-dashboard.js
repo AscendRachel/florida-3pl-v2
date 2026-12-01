@@ -20,6 +20,7 @@ const LEGEND = [
   ["Brown", "#783f04", "Orders that need to be returned to Amazon."],
   ["Pink", "#f4cccc", "Orders that need to be refunded through Amazon."],
   ["Purple", "#9900ff", "Return to Sender. The package was unsuccessfully delivered and is being returned to the sender (3PL/warehouse)."],
+  ["Navy", "#1c4587", "The item is taken from stock (Stock is ticked). This color comes before all the other row colors."],
 ];
 
 // every card of the first row has its own colour

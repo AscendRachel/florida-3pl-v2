@@ -23,6 +23,7 @@ const yes = (v) => String(v || "").toUpperCase() === "TRUE";
 
 // rules 6-18 of the sheet, in priority order: each is [test(v), fill]
 const ROW_RULES = [
+  [(v) => yes(v("Stock")), "#1c4587"], // taken from stock: navy, above every other row colour (not a rule of the sheet)
   [(v) => is(v("Source Order Status"), "Refunded"), "#00ffff"],
   [(v) => is(v("Tracking Status"), "Store Returns"), "#c3b091"],
   [(v) => is(v("Tracking Status"), "Return to Sender"), "#9900ff"],

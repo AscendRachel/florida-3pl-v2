@@ -15,8 +15,8 @@ const ROW_COLS: [&str; 30] = [
 ];
 pub const DUP_COLUMNS: [&str; 4] = ["Store Order No.", "Source Order Number", "Shipping Label Link", "Tracking Number To Customer"];
 
-pub const NAMES: [(&str, &str); 15] = [
-    ("dup", "Duplicate"), ("#00ffff", "Cyan"), ("#c3b091", "Tan"), ("#9900ff", "Purple"), ("#ff9900", "Orange"), ("#f4cccc", "Light pink"), ("#783f04", "Brown"),
+pub const NAMES: [(&str, &str); 16] = [
+    ("dup", "Duplicate"), ("#1c4587", "Navy"), ("#00ffff", "Cyan"), ("#c3b091", "Tan"), ("#9900ff", "Purple"), ("#ff9900", "Orange"), ("#f4cccc", "Light pink"), ("#783f04", "Brown"),
     ("#ff00ff", "Magenta"), ("#ffff00", "Yellow"), ("#b7b7b7", "Grey"), ("#6aa84f", "Green"), ("#6d9eeb", "Blue"), ("#00ff00", "Bright green"), ("#ff0000", "Red"),
     ("#b7e1cd", "Light green"),
 ];
@@ -52,6 +52,7 @@ pub fn fill_sql(schema: &Schema, header: &str, today: &str, day_ago: &str) -> St
     }
     if ROW_COLS.contains(&header) {
         let rules: Vec<(String, &str)> = vec![
+            (format!("upper(trim({})) = 'TRUE'", c("Stock")), "#1c4587"),
             (eq(&c("Source Order Status"), "refunded"), "#00ffff"),
             (eq(&c("Tracking Status"), "store returns"), "#c3b091"),
             (eq(&c("Tracking Status"), "return to sender"), "#9900ff"),
