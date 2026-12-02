@@ -381,6 +381,8 @@ fn fmt(n: i64) -> String {
 ///  - shipped: the packages shipped to the customer ON that day, split by their Delivery Date
 ///  - pending: the Delivered packages with that Delivery Date or an earlier one that were still not shipped at the end of that day, split by Delivery Date
 /// Shipped means "Shipped to Customer" is ticked or the ship date is filled (a ship date after the day does not count as shipped yet).
+/// A package shipped AFTER the day is pending on that day even though its tracking status has moved on since (a past day is judged by the
+/// ship date, not by today's status); one with no ship date at all is pending only while it is still Preshipment.
 pub async fn admin_daily(CurrentUser(_a): CurrentUser, State(s): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AppResult<Json<Value>> {
     crate::auth::need_tab(&_a, "admin")?;
     let day = q.get("date").cloned().unwrap_or_default();
@@ -390,9 +392,14 @@ pub async fn admin_daily(CurrentUser(_a): CurrentUser, State(s): State<AppState>
     let sch = s.schema();
     let c = |h: &str| sch.c(h);
     let (dt, st, sc, sb) = (c("Delivery Date"), c("Source Order Status"), c("SHIPPED TO  CUSTOMER DATE"), c("Shipped to Customer"));
-    // what is still waiting in the warehouse (the Dashboard's "Total Packages in Warehouse" rule): not returned to Amazon, not from stock,
-    // not marked not received, and the tracking status is still Preshipment (a return to Amazon / sender / store is not a package to ship)
-    let waiting = format!("{} <> 'TRUE' AND {} <> 'TRUE' AND {} <> 'TRUE' AND {} = 'Preshipment'", c("Shipped to Amazon"), c("Stock"), c("Package Not Received"), c("Tracking Status"));
+    // a package that is a package to ship: not returned to Amazon, not from stock, not marked not received, and not a return of any kind
+    // (a return to Amazon / sender / store is not a package to ship)
+    let ship_kind = format!(
+        "{} <> 'TRUE' AND {} <> 'TRUE' AND {} <> 'TRUE' AND lower(trim({})) NOT IN ('return to amazon', 'return to sender', 'store returns')",
+        c("Shipped to Amazon"), c("Stock"), c("Package Not Received"), c("Tracking Status")
+    );
+    // with a ship date it is pending when that date is after the day; with no ship date it is pending while the tracking status is still Preshipment
+    let unshipped = format!("(trim({sc}) <> '' OR {} = 'Preshipment')", c("Tracking Status"));
     let by_date = |sql: String, args: Vec<String>| {
         let s = s.clone();
         async move {
@@ -413,7 +420,7 @@ pub async fn admin_daily(CurrentUser(_a): CurrentUser, State(s): State<AppState>
     let shipped = by_date(format!("SELECT substr({dt}, 1, 10), COUNT(*) FROM orders_text WHERE substr({sc}, 1, 10) = ? GROUP BY 1 ORDER BY 1"), vec![day.clone()]).await?;
     let pending = by_date(
         format!(
-            "SELECT substr({dt}, 1, 10), COUNT(*) FROM orders_text WHERE {st} = 'Delivered' AND substr({dt}, 1, 10) <> '' AND substr({dt}, 1, 10) <= ? AND {waiting} \
+            "SELECT substr({dt}, 1, 10), COUNT(*) FROM orders_text WHERE {st} = 'Delivered' AND substr({dt}, 1, 10) <> '' AND substr({dt}, 1, 10) <= ? AND {ship_kind} AND {unshipped} \
              AND NOT ((upper(trim({sb})) = 'TRUE' OR trim({sc}) <> '') AND (trim({sc}) = '' OR substr({sc}, 1, 10) <= ?)) GROUP BY 1 ORDER BY 1"
         ),
         vec![day.clone(), day.clone()],
