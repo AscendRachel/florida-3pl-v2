@@ -82,7 +82,7 @@ export async function mount(el, params, ctx) {
       <div class="btnrow"><span class="muted" id="synced"></span></div></div>
     <div class="toolbar sheetbar">
       <div class="searchbox"><input id="q" type="search" placeholder="Search label, order no., product, customer, tracking…  ( / )" autocomplete="off"></div>
-      <span class="addrows"><button class="btn small primary" id="addRowBtn" title="Add this many blank rows at the bottom">＋ Add</button><input id="addRowN" type="number" min="1" max="500" step="1" value="1" inputmode="numeric" aria-label="How many rows to add" title="How many rows to add (up to 500 at a time)"><span class="muted">rows</span></span>
+      <span class="addrows"><button class="btn small primary" id="addRowBtn" title="Add this many rows at the bottom, each with the next Label Number">＋ Add</button><input id="addRowN" type="number" min="1" max="500" step="1" value="1" inputmode="numeric" aria-label="How many rows to add" title="How many rows to add (up to 500 at a time)"><span class="muted">rows</span></span>
       <span class="sep"></span><button class="btn small" id="clear">Clear filters</button>
       <button class="btn small" id="colsBtn">Columns ▾</button>
       <div class="menuwrap" id="viewsWrap"><button class="btn small" id="viewsBtn">Filter views ▾</button></div>
@@ -1320,9 +1320,9 @@ export async function mount(el, params, ctx) {
     fillH.classList.toggle("pinned", k < pinCount);
   }
 
-  async function addRows(rows, { selectCols = null } = {}) {
+  async function addRows(rows, { selectCols = null, label = false } = {}) {
     let out;
-    try { out = await api("/api/rows/add", { rows }); } catch (e) { return toast(e.message, "bad"); }
+    try { out = await api("/api/rows/add", { rows, label }); } catch (e) { return toast(e.message, "bad"); }
     if (!isEmpty()) { // the new rows sit at the bottom of the unfiltered, unsorted list
       st.q = ""; st.card = ""; st.cf = {}; st.sort = ""; st.dir = "asc"; $("#q").value = "";
       renderCards(); drawHead();
@@ -1350,7 +1350,7 @@ export async function mount(el, params, ctx) {
     const btn = $("#addRowBtn");
     btn.disabled = true;
     try {
-      const out = await addRows(Array.from({ length: n }, () => ({})));
+      const out = await addRows(Array.from({ length: n }, () => ({})), { label: true }); // each new row gets the next Label Number
       if (out && n > 1) toast(`Added ${fmt(n)} rows.`);
     } finally { btn.disabled = false; }
   }

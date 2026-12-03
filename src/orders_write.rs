@@ -531,7 +531,8 @@ async fn top_rn(tx: &mut Tx<'_>) -> AppResult<u64> {
 }
 
 /// New rows at the bottom. Each row is {column number: value}; columns not mentioned start empty.
-async fn add_rows(s: &AppState, user: &User, rows: Vec<Value>) -> AppResult<Value> {
+/// With `number_labels` (the "Add [n] rows" box), each new row whose Label Number is not given gets the next one: LN-(highest + 1), ...
+async fn add_rows(s: &AppState, user: &User, rows: Vec<Value>, number_labels: bool) -> AppResult<Value> {
     let sch = s.schema();
     let locks = Locks::load(s).await?;
     let rows: Vec<&Map<String, Value>> = rows.iter().filter_map(Value::as_object).take(500).collect();
@@ -548,6 +549,16 @@ async fn add_rows(s: &AppState, user: &User, rows: Vec<Value>) -> AppResult<Valu
         lists.push((field, lid));
     }
     let formula_cols = sch.formula_cols();
+    // the next Label Number, when it is to be filled in (not when the column is locked for this person, or no row has an LN- number yet)
+    let label_col = sch.at("Label Number").filter(|j| number_labels && locks.why(user, locks.col_id(*j), "column").is_empty());
+    let mut next_label: Option<u64> = None;
+    if label_col.is_some() {
+        let c = sch.c("Label Number");
+        next_label = sqlx::query_scalar::<_, Option<u64>>(&format!("SELECT MAX(CAST(SUBSTRING({c}, 4) AS UNSIGNED)) FROM orders_text WHERE {c} REGEXP '^LN-[0-9]+$'"))
+            .fetch_one(&mut *tx)
+            .await?
+            .map(|n| n + 1);
+    }
     let mut new = vec![];
     for given in rows {
         top += 1;
@@ -565,6 +576,12 @@ async fn add_rows(s: &AppState, user: &User, rows: Vec<Value>) -> AppResult<Valu
             }
             let clean = clean_value(&sch.cols[j].kind, &text).map_err(|e| AppError::bad(format!("{}: {e}", sch.cols[j].header)))?;
             typed_cells.push((j, clean));
+        }
+        if let (Some(j), Some(n)) = (label_col, next_label) {
+            if !typed_cells.iter().any(|(k, _)| *k == j) {
+                typed_cells.push((j, format!("LN-{n}")));
+                next_label = Some(n + 1);
+            }
         }
         if let Some(ub) = sch.at("Updated by") {
             write_field(&mut tx, &sch, top, ub, &user.name).await?;
@@ -590,7 +607,7 @@ async fn add_rows(s: &AppState, user: &User, rows: Vec<Value>) -> AppResult<Valu
 
 pub async fn rows(CurrentUser(user): CurrentUser, State(s): State<AppState>, axum::extract::Path(action): axum::extract::Path<String>, Json(b): Json<Value>) -> AppResult<Json<Value>> {
     if action == "add" {
-        return Ok(Json(add_rows(&s, &user, b.get("rows").and_then(Value::as_array).cloned().unwrap_or_default()).await?));
+        return Ok(Json(add_rows(&s, &user, b.get("rows").and_then(Value::as_array).cloned().unwrap_or_default(), b.get("label").and_then(Value::as_bool).unwrap_or(false)).await?));
     }
     // delete and restore change what everybody sees: admins only
     if !user.is_admin() {
