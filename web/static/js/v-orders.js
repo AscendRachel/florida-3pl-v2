@@ -82,7 +82,7 @@ export async function mount(el, params, ctx) {
       <div class="btnrow"><span class="muted" id="synced"></span></div></div>
     <div class="toolbar sheetbar">
       <div class="searchbox"><input id="q" type="search" placeholder="Search label, order no., product, customer, tracking…  ( / )" autocomplete="off"></div>
-      <button class="btn small primary" id="addRowBtn" title="Add a blank row at the bottom">＋ Add row</button>
+      <span class="addrows"><button class="btn small primary" id="addRowBtn" title="Add this many blank rows at the bottom">＋ Add</button><input id="addRowN" type="number" min="1" max="500" step="1" value="1" inputmode="numeric" aria-label="How many rows to add" title="How many rows to add (up to 500 at a time)"><span class="muted">rows</span></span>
       <span class="sep"></span><button class="btn small" id="clear">Clear filters</button>
       <button class="btn small" id="colsBtn">Columns ▾</button>
       <div class="menuwrap" id="viewsWrap"><button class="btn small" id="viewsBtn">Filter views ▾</button></div>
@@ -1342,6 +1342,23 @@ export async function mount(el, params, ctx) {
     return out;
   }
 
+  // the "＋ Add [n] rows" box, like Google Sheets' "Add 1000 more rows at the bottom"
+  async function addManyRows() {
+    const box = $("#addRowN"), n = Math.floor(Number(box.value));
+    if (!(n >= 1)) { box.value = 1; return toast("Type how many rows to add (1 to 500).", "bad"); }
+    if (n > 500) { box.value = 500; return toast("Up to 500 rows at a time.", "bad"); }
+    const btn = $("#addRowBtn");
+    btn.disabled = true;
+    try {
+      const out = await addRows(Array.from({ length: n }, () => ({})));
+      if (out && n > 1) toast(`Added ${fmt(n)} rows.`);
+    } finally { btn.disabled = false; }
+  }
+  $("#addRowN").addEventListener("keydown", (e) => {
+    e.stopPropagation(); // typing here is not a shortcut of the grid
+    if (e.key === "Enter") { e.preventDefault(); addManyRows(); }
+  });
+
   async function doFill(s, target) {
     const n = target - s.r2, exist = Math.max(0, Math.min(target, st.total - 1) - s.r2);
     for (let p = Math.floor(s.r1 / PAGE); p <= Math.floor(Math.min(target, st.total - 1) / PAGE); p++) await loadPage(p);
@@ -1643,7 +1660,7 @@ export async function mount(el, params, ctx) {
     }
     closeViewsMenu();
     if (e.target.closest("#addColBtn")) return addColumn();
-    if (e.target.closest("#addRowBtn")) return addRows([{}]);
+    if (e.target.closest("#addRowBtn")) return addManyRows();
     if (e.target.closest("#trashBtn")) return trashDialog();
     const card = e.target.closest("[data-card]");
     if (card) { st.card = card.dataset.card === "all" ? "" : card.dataset.card; st.keep.clear(); renderCards(); return reset(); }
