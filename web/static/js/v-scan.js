@@ -256,12 +256,6 @@ export async function mount(el, params, ctx) {
     } else if (t.closest("[data-retry]")) {
       const i = idx("retry");
       queue = queue.then(() => printResult(lastRes.results[i], i, lastRes.code));
-    } else if (t.closest("[data-release]")) {
-      try {
-        lastRes = await api("/api/scan/release", { rn: +t.closest("[data-release]").dataset.release, operator, dry: practice });
-        show(lastRes);
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      } catch (err) { toast(err.message, "bad"); }
     } else if (!t.closest("input, button, select, textarea, a, label, dialog") && !String(getSelection()).trim()) { // keep text the operator just highlighted
       $("#scan").focus();
     }
@@ -273,10 +267,10 @@ export async function mount(el, params, ctx) {
       const [h, r] = await Promise.all([api("/api/scan/holds"), api("/api/scan/recent")]);
       const od = h.holds.filter((x) => x.overdue).length;
       $("#holdNote").textContent = h.holds.length ? `${fmt(h.holds.length)} waiting${od ? ` · ${od} overdue` : ""}` : "";
-      $("#holds").innerHTML = h.holds.length ? `<div class="tablewrap" style="max-height:340px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Boxes</th><th class="num">Items</th><th>On hold</th><th></th></tr></thead><tbody>${h.holds.slice(0, 100).map((x) =>
+      $("#holds").innerHTML = h.holds.length ? `<div class="tablewrap" style="max-height:340px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Boxes</th><th class="num">Items</th><th>On hold</th></tr></thead><tbody>${h.holds.slice(0, 100).map((x) =>
         `<tr><td><b class="mono">${esc(x.label)}</b><div class="muted clip">${esc(x.product)}</div>${x.tracking ? `<div class="muted mono sc-hold-tba">${esc(x.tracking.split("|").map((t) => t.trim()).filter(Boolean).join(" · "))}</div>` : ""}</td><td class="num">${x.received} / ${x.expected}</td><td class="num">${x.qty_total > 1 ? `${x.items} / ${x.qty_total}` : "—"}</td>
           <td>${x.hours == null ? "—" : `${x.hours >= 48 ? Math.round(x.hours / 24) + " d" : Math.round(x.hours) + " h"}`} ${x.overdue ? `<span class="pill s-crit">Overdue</span>` : ""}</td>
-          <td>${x.overdue ? `<button class="btn small" data-release="${x.rn}">Ship now</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing is on hold.</p>`;
+</tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing is on hold.</p>`;
       $("#recent").innerHTML = r.scans.length ? `<div class="tablewrap" style="max-height:340px"><table style="min-width:0"><tbody>${r.scans.map((s) => {
         const [text, tone] = OUTCOME_LABEL[s.outcome] || [s.outcome, "neutral"];
         return `<tr><td class="muted">${esc(time(s.at))}</td><td>${esc(s.operator)}</td><td class="mono">${esc(s.code)}</td><td><span class="pill ${PILL[tone]}">${esc(text)}</span></td></tr>`;

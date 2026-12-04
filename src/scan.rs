@@ -8,8 +8,8 @@
 //!   Label Used        -> ALREADY PROCESSED, stop
 //!   otherwise count the box (Boxes Received + 1), then
 //!     received >= expected  -> COMPLETE: print the label, mark shipped
-//!     received <  expected  -> HOLD (set Item On Hold + Hold Date); if it has been on hold more than 24 hours: OVERDUE,
-//!                              ship it now and mark the missing pieces as Package Not Received
+//!     received <  expected  -> HOLD (set Item On Hold + Hold Date); if it has been on hold more than 24 hours: OVERDUE, which is
+//!                              still a hold: no label, not shipped, back on the shelf, and the PH team is told (an order only ships complete)
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -39,7 +39,7 @@ fn outcome(name: &str) -> (&'static str, &'static str, Option<&'static str>) {
         "processed" => ("ALREADY PROCESSED", "warn", None),
         "complete" => ("PRODUCT COMPLETE: SHIP NOW", "ok", Some("ship")),
         "hold" => ("HOLD: MORE PIECES COMING", "warn", None),
-        "overdue" => ("OVERDUE HOLD WARNING", "crit", Some("ship_overdue")),
+        "overdue" => ("OVERDUE HOLD: DO NOT SHIP", "crit", None), // still incomplete after 24 hours: it stays on hold, nothing prints
         "nolabel" => ("NO LABEL FOUND", "crit", None),
         _ => ("COUNT THE ITEMS", "info", None), // "count"
     }
@@ -242,12 +242,7 @@ async fn evaluate(tx: &mut Tx<'_>, sch: &Schema, who: &str, d: &Order, code: &st
         return Ok(result_for(d, "complete", "All boxes are here. The label prints and the item is marked shipped.", with(json!({ "siblings": warn }))));
     }
 
-    if let Some(hours) = hold_hours(d).filter(|h| *h > OVERDUE_HOURS) {
-        if !dry {
-            orders_set(tx, sch, who, d.rn, &writes, &note).await?;
-        }
-        return Ok(result_for(d, "overdue", &format!("On hold for {} hours. Ship it now. The missing pieces will be marked Package Not Received.", hours as i64), with(json!({ "hold_hours": r1(hours) }))));
-    }
+    let overdue = hold_hours(d).filter(|h| *h > OVERDUE_HOURS);
     writes.push(("ITEM ON HOLD", "TRUE".into()));
     if d.g("Hold Date").is_empty() || d.g("ITEM ON HOLD") != "TRUE" {
         writes.push(("Hold Date", stamp_now()));
@@ -260,6 +255,13 @@ async fn evaluate(tx: &mut Tx<'_>, sch: &Schema, who: &str, d: &Order, code: &st
         orders_set(tx, sch, who, d.rn, &writes, &note).await?;
     }
     let left = boxes["remaining"].as_i64().unwrap_or(0);
+    if let Some(hours) = overdue {
+        // an order is never shipped before all of it is here, however long it waits
+        let missing = if short { format!("{total_items} of {qty} items are here") } else { format!("{left} box{} still missing", if left != 1 { "es are" } else { " is" }) };
+        let msg = format!("On hold for {} hours and still not complete ({missing}). Do not ship. Put it back on the hold shelf and tell the PH team.", hours as i64);
+        let sib = siblings_on_hold(tx, sch, d).await?;
+        return Ok(result_for(d, "overdue", &msg, with(json!({ "hold_hours": r1(hours), "siblings": sib }))));
+    }
     let msg = if short {
         format!("{total_items} of {qty} items received. Hold the label until the rest of the quantity is scanned. Put the item on the hold shelf.")
     } else {
@@ -339,24 +341,12 @@ async fn count_items(tx: &mut Tx<'_>, sch: &Schema, who: &str, rn: u64, code: &s
     Ok(json!({ "code": code, "found": true, "practice": dry, "result": res }))
 }
 
-/// Ship an overdue hold from the On hold list (the same result a scan of it would give after 24 hours).
-async fn release(tx: &mut Tx<'_>, sch: &Schema, rn: u64, dry: bool) -> AppResult<Value> {
-    let d = get_order(tx, sch, rn).await?;
-    let Some(d) = d.filter(|d| d.g("ITEM ON HOLD") == "TRUE" && d.g("Label Used") != "TRUE") else { return Err(AppError::bad("That item is not on hold any more.")) };
-    let Some(hours) = hold_hours(&d).filter(|h| *h > OVERDUE_HOURS) else { return Err(AppError::bad(format!("It has not been on hold for {} hours yet.", OVERDUE_HOURS as i64))) };
-    if !drive_id().is_match(d.g("Shipping Label Link")) {
-        return Ok(json!({ "code": "", "found": true, "practice": dry, "results": [result_for(&d, "nolabel", "This order has no shipping label link. Tell the PH team.", json!({}))] }));
-    }
-    let res = result_for(&d, "overdue", &format!("On hold for {} hours. Ship it now. The missing pieces will be marked Package Not Received.", hours as i64), json!({ "hold_hours": r1(hours) }));
-    Ok(json!({ "code": "", "found": true, "practice": dry, "results": [res] }))
-}
-
 /// The label went to the printer: record it.
 async fn confirm(tx: &mut Tx<'_>, sch: &Schema, who: &str, rn: u64, kind: &str, dry: bool, code: &str) -> AppResult<Value> {
     let d = get_order(tx, sch, rn).await?.ok_or_else(|| AppError::bad("That order no longer exists."))?;
     let mut w: Vec<(&str, String)> = vec![];
     match kind {
-        "ship" | "ship_overdue" => {
+        "ship" => {
             if d.g("Label Used") == "TRUE" {
                 return Ok(json!({ "already": true }));
             }
@@ -366,9 +356,6 @@ async fn confirm(tx: &mut Tx<'_>, sch: &Schema, who: &str, rn: u64, kind: &str, 
             }
             if d.g("Shipped to Amazon") == "TRUE" {
                 w.push(("Shipped to Amazon", "FALSE".into())); // the newest scan event wins; the date stays: it still counts as shipped by that operator
-            }
-            if kind == "ship_overdue" {
-                w.push(("Package Not Received", "TRUE".into()));
             }
         }
         "return" => {
@@ -385,11 +372,10 @@ async fn confirm(tx: &mut Tx<'_>, sch: &Schema, who: &str, rn: u64, kind: &str, 
     if !dry {
         let note = match kind {
             "ship" => "Label printed",
-            "ship_overdue" => "Overdue hold shipped",
             _ => "Return label printed",
         };
         orders_set(tx, sch, who, rn, &w, note).await?;
-        log(tx, who, code, Some(rn), if kind != "ship_overdue" { "printed" } else { "printed_overdue" }, kind).await?;
+        log(tx, who, code, Some(rn), "printed", kind).await?;
     }
     Ok(json!({ "ok": true }))
 }
@@ -454,13 +440,14 @@ async fn scan_action(u: crate::auth::User, s: AppState, action: String, b: Value
     let out = match action.as_str() {
         "scan" => scan_code(&mut tx, &sch, &who, &code, dry).await?,
         "count" => count_items(&mut tx, &sch, &who, rn, &code, ival(&b, "items", -1), dry).await?,
-        "release" => release(&mut tx, &sch, rn, dry).await?,
+        // an older page's "Ship now" on an overdue hold: holds no longer ship before they are complete
+        "release" => return Err(AppError::bad("An order on hold is not shipped until all of it is here. Reload the page.")),
         "pnr" => mark_pnr(&mut tx, &sch, &who, rn, b.get("flag").and_then(Value::as_bool).unwrap_or(true), dry, &code, b.get("restore").unwrap_or(&Value::Null)).await?,
         "confirm" => confirm(&mut tx, &sch, &who, rn, b.get("kind").and_then(Value::as_str).unwrap_or(""), dry, &code).await?,
         _ => return Err(AppError::NotFound),
     };
     tx.commit().await?;
-    if !dry && action != "release" {
+    if !dry {
         s.bump();
     }
     Ok(Json(out))
