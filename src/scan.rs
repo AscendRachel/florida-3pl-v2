@@ -272,7 +272,8 @@ async fn evaluate(tx: &mut Tx<'_>, sch: &Schema, who: &str, d: &Order, code: &st
 }
 
 /// What the card shows besides the outcome, read after the scan was applied: the order's Notes (the partial delivery note), every TBA number
-/// of the order with whether its box has been scanned, and how many boxes were marked received by hand (no scan behind them).
+/// of the order with whether its box has been scanned, the tracking number to the customer, and how many boxes were marked received by
+/// hand (no scan behind them).
 async fn extras(tx: &mut Tx<'_>, sch: &Schema, rn: u64, code: &str, dry: bool, res: &mut Value) -> AppResult<()> {
     let Some(d) = get_order(tx, sch, rn).await? else { return Ok(()) };
     let mut got: Vec<String> = sqlx::query_scalar::<_, String>("SELECT CAST(code AS CHAR) FROM boxes WHERE rn = ?").bind(rn).fetch_all(&mut **tx).await?.into_iter().map(|c| c.to_uppercase()).collect();
@@ -283,6 +284,7 @@ async fn extras(tx: &mut Tx<'_>, sch: &Schema, rn: u64, code: &str, dry: bool, r
     let in_list = got.iter().filter(|c| listed.contains(c)).count() as i64;
     res["tbas"] = json!(listed.iter().map(|c| json!({ "code": c, "got": got.contains(c) })).collect::<Vec<_>>());
     res["notes"] = json!(d.g("Notes"));
+    res["usps"] = json!(tokens(d.g("Tracking Number To Customer"))); // the tracking number of the label to the customer (USPS ...)
     res["by_hand"] = json!((to_int(d.g("Boxes Received"), 0) - in_list.max(got.len() as i64)).max(0));
     Ok(())
 }
