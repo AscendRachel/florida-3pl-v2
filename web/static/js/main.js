@@ -15,12 +15,13 @@ const VIEWS = {
   timeframe: { label: "Moved ETA", mod: "./v-timeframe.js" },
   worklog: { label: "Work Log", mod: "./v-worklog.js", admin: true },
   amazon: { label: "Amazon Orders", mod: "./v-amazon.js", admin: true },
+  audit: { label: "Audit", mod: "./v-audit.js", admin: true },
   import: { label: "Import", mod: "./v-import.js", admin: true },
   team: { label: "Team", mod: "./v-team.js", admin: true },
   admin: { label: "Admin", mod: "./v-admin.js", admin: true },
 };
 const ctx = { me: null, isAdmin: () => ctx.me?.role === "admin" };
-// A member sees the tabs ticked for them (me.tabs). With no list they see every tab except the admin ones (Work Log, Amazon Orders,
+// A member sees the tabs ticked for them (me.tabs). With no list they see every tab except the admin ones (Work Log, Amazon Orders, Audit,
 // Import, Team, Admin), which a member only gets when they are ticked. Admins see every tab.
 const allowed = (k) => VIEWS[k] && (ctx.isAdmin() || (ctx.me?.tabs ? ctx.me.tabs.includes(k) : !VIEWS[k].admin));
 

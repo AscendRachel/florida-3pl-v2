@@ -524,3 +524,9 @@ body.colmoving, body.colmoving * { cursor: grabbing !important; user-select: non
 .sc-tbas { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
 .sc-tbas .sc-usps { margin-left: 10px; }
 .sc-hold-tba { font-size: 11px; word-break: break-all; }
+
+/* Audit */
+.au-table td { min-width: 90px; }
+.au-table td:nth-child(2), .au-table td:nth-child(3) { min-width: 220px; white-space: normal; }
+.au-table hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.au-table .mono, .au-table .btn { white-space: nowrap; }

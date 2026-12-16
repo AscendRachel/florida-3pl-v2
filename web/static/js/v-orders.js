@@ -1773,6 +1773,8 @@ export async function mount(el, params, ctx) {
   // coming from a colour card on the Dashboard: show only the rows painted that colour (Product Name is painted by every status colour and never by the duplicate one)
   const wantColor = params.get("color"), colorCol = cols.find((c) => c.key === "Product Name");
   if (/^#[0-9a-f]{6}$/.test(wantColor || "") && colorCol) { st.q = ""; st.card = ""; st.sort = ""; st.dir = "asc"; st.cf = { [colorCol.i]: { c: null, v: null, k: { list: [wantColor] } } }; $("#q").value = ""; }
+  // coming from the Audit tab: one order, found by its number or label
+  if (params.get("q")) { st.q = params.get("q"); st.card = ""; st.cf = {}; st.sort = ""; st.dir = "asc"; $("#q").value = st.q; }
   // coming from an Admin card: the orders (with a Store Order No.) whose cell in that column is empty
   const wantBlank = cols.find((c) => c.key === params.get("blank")), storeCol = cols.find((c) => c.key === "Store Order No.");
   if (wantBlank && storeCol) {

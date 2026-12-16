@@ -440,7 +440,7 @@ pub fn build_plan(rows: &[OrderRow], lines: &[Line]) -> Plan {
 
 // ---------------------------------------------------------------- the web side
 
-/// Read the Amazon orders file (raw request body) and show what importing it would change. Nothing is written yet.
+/// Read the Amazon orders file (raw request body) and show what importing it would change. No order is changed yet.
 pub async fn preview(CurrentUser(_a): CurrentUser, State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> AppResult<Json<Value>> {
     crate::auth::need_tab(&_a, "amazon")?;
     if body.is_empty() {
@@ -450,6 +450,9 @@ pub async fn preview(CurrentUser(_a): CurrentUser, State(s): State<AppState>, he
     if lines.is_empty() {
         return Err(AppError::bad("The file has no orders in it."));
     }
+    // what the file says each order is, for the Audit tab (kept even when nothing is applied: it does not touch All Orders)
+    crate::audit::remember(&s, &lines).await?;
+    let mismatched = crate::audit::count_for(&s, &lines).await?;
     let sch = s.schema();
     let names = ["Source Order Number", "Source Tracking Number", "Source Order Status", "Product Name", "Store Order No.", "Label Number", "QTY", "Items Received", "Delivery Date", "Brand"];
     let cols: Vec<String> = names.iter().map(|n| sch.c(n)).collect();
@@ -468,6 +471,7 @@ pub async fn preview(CurrentUser(_a): CurrentUser, State(s): State<AppState>, he
     out.insert("unmatched_total".into(), json!(unmatched.len()));
     out.insert("unmatched_orders".into(), json!(unmatched.into_iter().take(100).collect::<Vec<_>>()));
     out.insert("shown".into(), json!(shown));
+    out.insert("mismatched".into(), json!(mismatched));
     out.insert("changed_total".into(), json!(plan.changes.len()));
     let token = {
         let mut plans = s.amazon_plans.lock().unwrap();

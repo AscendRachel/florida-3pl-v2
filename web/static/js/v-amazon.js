@@ -1,9 +1,10 @@
 // Amazon orders: upload the orders file downloaded from Amazon, check what it would change, then apply it.
 import { $, api, brand, esc, fmt, toast } from "./util.js";
 
-export async function mount(el) {
+export async function mount(el, params, ctx) {
   let plan = null, busy = false;
 
+  const canAudit = ctx.isAdmin() || !!ctx.me?.tabs?.includes("audit");
   const draw = () => {
     el.innerHTML = `<div class="section-head"><div><div class="eyebrow">${esc(brand.name)}</div><h2>Amazon Orders</h2>
       <p>Upload the orders file you download from Amazon (.csv). Each line is matched to an All Orders row by <b>Order ID</b> = Source Order Number, and by product title when an order has several items. The <b>Carrier Tracking #</b> goes into Source Tracking Number and the <b>Delivery Status</b> updates Source Order Status. You see the result first and nothing changes until you confirm.</p></div></div>
@@ -26,7 +27,8 @@ export async function mount(el) {
     const etaNote = p.eta_column
       ? `<div class="banner" style="margin-top:14px">Estimated delivery date read from the file's <b>${esc(p.eta_column)}</b> column (${fmt(p.eta_found)} of ${fmt(p.lines)} lines have a date).</div>`
       : `<div class="banner bad" style="margin-top:14px">This file has no estimated delivery date column that I recognise, so no delivery dates are set or moved, and rows that become Delivered are counted on the import day.</div>`;
-    return `${etaNote}<div class="dash-cards" style="margin-top:14px">${cards.map(([l, n, t]) => `<div class="scard ${t} dash-card"><div class="dash-n">${fmt(n)}</div><div class="dash-l">${esc(l)}</div></div>`).join("")}</div>
+    const audit = p.mismatched ? `<div class="banner bad" style="margin-top:14px"><b>${fmt(p.mismatched)} row${p.mismatched === 1 ? " has" : "s have"} a product name that does not match Amazon's for the same order number.</b> The order number may have been pasted into the wrong row. ${canAudit ? `<a href="#audit">Check them in Audit</a> before shipping.` : "Ask an admin to check them in the Audit tab before shipping."}</div>` : "";
+    return `${audit}${etaNote}<div class="dash-cards" style="margin-top:14px">${cards.map(([l, n, t]) => `<div class="scard ${t} dash-card"><div class="dash-n">${fmt(n)}</div><div class="dash-l">${esc(l)}</div></div>`).join("")}</div>
       ${p.moves.length ? `<div class="panel"><b>Status changes</b><div class="btnrow" style="margin-top:8px;flex-wrap:wrap">${p.moves.map((m) => `<span class="pill">${esc(m.move)} · ${fmt(m.n)}</span>`).join("")}</div></div>` : ""}
       <div class="panel"><div class="btnrow" style="justify-content:space-between;align-items:center">
         <div>${p.changed_total ? `<b>${fmt(p.changed_total)}</b> rows will change.` : "Nothing to change: All Orders already matches this file."}</div>

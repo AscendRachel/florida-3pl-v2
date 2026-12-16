@@ -90,6 +90,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/returns/:action", post(crate::returns::returns_post))
         .route("/api/amazon/preview", post(crate::amazon::preview).layer(axum::extract::DefaultBodyLimit::max(300 * 1024 * 1024)))
         .route("/api/amazon/apply", post(crate::amazon::apply))
+        .route("/api/audit", get(crate::audit::list))
+        .route("/api/audit/mark", post(crate::audit::mark))
         .route("/api/upload", post(crate::sheet_import::upload).layer(axum::extract::DefaultBodyLimit::max(crate::sheet_import::MAX_UPLOAD)))
         .route("/api/upload-link", post(crate::sheet_import::upload_link))
         .route("/api/import", post(crate::sheet_import::run_import))
