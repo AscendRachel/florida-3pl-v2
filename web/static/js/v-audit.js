@@ -1,10 +1,15 @@
 // Audit: rows whose product name does not match what Amazon says the order number is (a number pasted into the wrong row ships the wrong item).
 // The Amazon names come from the orders files read in the Amazon Orders tab. A corrected row leaves the list by itself.
 import { $, api, brand, debounce, esc, fmt, toast } from "./util.js";
+import { mountMichaels } from "./v-audit-michaels.js";
 
-export async function mount(el, params, ctx) {
+/** The two audits of the menu: #audit (Amazon) and #audit?m=michaels. */
+const subMenu = (on) => `<nav class="au-sub" aria-label="Audit">${[["", "Amazon"], ["michaels", "Michael's"]].map(([m, l]) => `<a class="btn${on === m ? " primary" : ""}" href="#audit${m ? `?m=${m}` : ""}"${on === m ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
+
+export async function mount(el, params) {
+  if (params.get("m") === "michaels") return mountMichaels(el, subMenu("michaels"));
   let d = null, tab = "open", q = "", known = null;
-  el.innerHTML = `<div class="section-head"><div><div class="eyebrow">${esc(brand.name)}</div><h2>Audit</h2>
+  el.innerHTML = `<div class="section-head"><div><div class="eyebrow">${esc(brand.name)}</div><h2>Audit</h2>${subMenu("")}
       <p>Orders whose <b>Product Name</b> does not match the product Amazon has for the same <b>order number</b>. The number may have been pasted into the wrong row. Fix the row in All Orders and it leaves this list, or press <b>It's correct</b> when it is the same product with another name.</p></div></div>
     <div class="panel"><div class="btnrow" style="align-items:end"><div class="btnrow" id="auTabs"></div>
       <label class="field wl-search" style="flex:1;margin:0"><span>Search</span><input type="search" id="auQ" placeholder="Label, order number, product, customer" autocomplete="off"></label></div>
@@ -42,7 +47,7 @@ export async function mount(el, params, ctx) {
   };
   await load();
   const timer = setInterval(async () => {
-    if (!el.isConnected || location.hash.split("?")[0] !== "#audit") return clearInterval(timer);
+    if (!$("#auTabs")) return clearInterval(timer);
     if (document.hidden) return;
     try {
       const { v } = await api("/api/version");

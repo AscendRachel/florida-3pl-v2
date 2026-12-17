@@ -530,3 +530,12 @@ body.colmoving, body.colmoving * { cursor: grabbing !important; user-select: non
 .au-table td:nth-child(2), .au-table td:nth-child(3) { min-width: 220px; white-space: normal; }
 .au-table hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .au-table .mono, .au-table .btn { white-space: nowrap; }
+.au-sub { display: flex; gap: 8px; margin: 10px 0 12px; }
+.mk-table td { min-width: 90px; white-space: normal; }
+.mk-table td:nth-child(2) { min-width: 300px; }
+.mk-table .mono, .mk-table .btn { white-space: nowrap; }
+.mk-table hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.mk-diff + .mk-diff { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.mk-diff > small { display: block; }
+.mk-diff > div { display: grid; grid-template-columns: 80px 1fr; gap: 8px; }
+.mk-bad { color: var(--crit); font-weight: 600; }

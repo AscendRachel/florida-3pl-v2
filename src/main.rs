@@ -8,6 +8,7 @@
 mod admin_api;
 mod amazon;
 mod audit;
+mod audit_michaels;
 mod auth;
 mod cache;
 mod cformat;
