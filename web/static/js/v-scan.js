@@ -1,12 +1,12 @@
 // Scan: the 3PL scans the TBA number on each package; the app says what to do with every item in it.
-import { $, api, brand, dialog, esc, fmt, store, toast } from "./util.js";
+import { $, api, brand, dialog, esc, fmt, store, toast, tzEastern } from "./util.js";
 import { labelPages, printPages, printTest } from "./print.js";
 
 const PILL = { ok: "s-ok", warn: "s-warn", crit: "s-crit", violet: "s-violet", info: "s-info", neutral: "s-neutral" };
 const OUTCOME_LABEL = {
   complete: ["Complete: shipped", "ok"], hold: ["Hold", "warn"], overdue: ["Overdue hold", "crit"], return: ["Return to Amazon", "violet"],
   voided: ["Voided / refunded", "crit"], pnr: ["Package not received", "crit"], processed: ["Already processed", "warn"],
-  nolabel: ["No label found", "crit"], count: ["Counting items", "info"], notfound: ["Not found", "crit"], pnr_marked: ["Marked not received", "crit"], pnr_cleared: ["Flag removed", "neutral"], printed: ["Label printed", "ok"], printed_overdue: ["Overdue shipped", "warn"],
+  storereturn: ["Store return", "violet"], nolabel: ["No label found", "crit"], count: ["Counting items", "info"], notfound: ["Not found", "crit"], pnr_marked: ["Marked not received", "crit"], pnr_cleared: ["Flag removed", "neutral"], printed: ["Label printed", "ok"], printed_overdue: ["Overdue shipped", "warn"],
 };
 
 let audio;
@@ -34,7 +34,7 @@ export async function mount(el, params, ctx) {
   let queue = Promise.resolve(); // labels print one after the other
 
   el.innerHTML = `<div class="section-head"><div><div class="eyebrow">${esc(brand.name)}</div><h2>Scan</h2>
-      <p>Scan the TBA number on each package (or type it and press Enter). The app shows every item in the package and what to do with it.</p></div></div>
+      <p>Scan the TBA number on each package, or the UPS / FedEx label of a store return (or type it and press Enter). The app shows every item in the package and what to do with it.</p></div></div>
     <div class="panel scanbar">
       <div class="signedas"><span class="muted">Scanning as</span><b>${esc(operator)}</b></div>
       <label class="check"><input type="checkbox" id="practice"> Practice mode</label>
@@ -93,11 +93,74 @@ export async function mount(el, params, ctx) {
       </div></article>`;
   };
 
+  // ---------- a store return (a package a customer sent back): printed and marked by the operator, after looking at the item
+  const day = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?/.exec(v || ""); return m ? `${+m[2]}/${+m[3]}/${m[1]}${m[4] ? " " + m[4] : ""}` : ""; };
+  const hasLabel = (r) => /\/d\/[-\w]{25,}/.test(r.label_link || "");
+  const returnCard = (r, i) => {
+    const done = r.shipped === "TRUE", late = !done && r.due_date && r.due_date.slice(0, 10) < new Date(Date.now() - tzEastern.off * 60000).toISOString().slice(0, 10);
+    const line = (name, v) => (v ? `<div class="sc-notes"><span class="muted">${name}:</span> ${esc(v).split("\n").join("<br>")}</div>` : "");
+    return `<article class="scard ${done ? "warn" : "violet"}" data-ret="${i}">
+      <div class="sc-img">${/^https?:/.test(r.image) ? `<img src="${esc(r.image)}" alt="" referrerpolicy="no-referrer">` : ""}</div>
+      <div class="sc-main">
+        <div class="sc-top"><span class="pill ${done ? "s-warn" : "s-violet"} sc-title">${done ? "STORE RETURN: ALREADY SHIPPED TO AMAZON" : "STORE RETURN"}</span>
+          ${late ? `<span class="pill s-crit">Overdue</span>` : ""}${r.refunded === "TRUE" ? `<span class="pill s-neutral">Source refunded</span>` : ""}</div>
+        <h3>${esc(r.product || "(no product name)")}</h3>
+        ${r.store ? `<div class="sc-store"><span class="muted">Store:</span> <b>${esc(r.store)}</b></div>` : ""}
+        <div class="muted">${esc([r.qty && `Qty ${r.qty}`, r.customer].filter(Boolean).join(" · "))}</div>
+        <div class="muted mono">${esc([r.rid, r.po, r.tracking].filter(Boolean).join(" · "))}</div>
+        ${line("Reason", r.reason)}${line("Return status", r.status_cx)}${line("Return due date", day(r.due_date))}${line("Notes", r.notes)}${line("Warehouse notes", r.wh_notes)}
+        <p class="sc-msg">${done ? `Processed${r.processed_by ? ` by ${esc(r.processed_by)}` : ""}${r.processed_at ? `, ${esc(day(r.processed_at))}` : ""}.`
+          : hasLabel(r) ? "Check the item, then print the return label to Amazon." : "There is no return label to Amazon yet. Put it in the returns area and tell the PH team."}</p>
+        <div class="sc-print" id="ret${i}">${returnButtons(r, i)}</div>
+      </div></article>`;
+  };
+  const returnButtons = (r, i) => {
+    const b = (act, text, cls = "") => `<button class="btn small${cls}" data-retact="${act}" data-i="${i}">${text}</button>`;
+    const label = hasLabel(r);
+    if (r.shipped === "TRUE") return `${label ? b("reprint", "Print label again") : ""} ${b("undo", "Not shipped (undo)")}`;
+    return label ? `${b("ship", "Print label and mark shipped to Amazon", " primary")} ${b("reprint", "Only print the label")} ${b("preview", "Preview")}` : b("mark", "Mark shipped to Amazon");
+  };
+  async function returnAction(act, i, btn) {
+    const r = lastRes.returns[i], url = `/api/returns/label?rid=${encodeURIComponent(r.rid)}`;
+    if (act === "preview") return previewLabel(url);
+    if (practice) return toast("Practice mode: nothing is printed or saved.");
+    const box = $("#ret" + i), res = lastRes;
+    box.querySelectorAll("button").forEach((x) => (x.disabled = true));
+    btn.textContent = act === "ship" || act === "reprint" ? "Printing…" : "Saving…";
+    try {
+      if (act === "ship" || act === "reprint") {
+        const job = queue.then(async () => printPages(await labelPages(url)));
+        queue = job.catch(() => {});
+        await job;
+      }
+      if (act !== "reprint") {
+        const { row } = await api("/api/scan/storereturn", { rid: r.rid, on: act !== "undo", dry: false });
+        res.returns[i] = { ...row, image: r.image };
+        toast(act === "undo" ? "No longer marked shipped to Amazon." : "Marked shipped to Amazon.");
+      }
+      if (sound) beep("ok");
+    } catch (e) {
+      toast(act === "ship" || act === "reprint" ? `PRINT ERROR: ${e.message}` : e.message, "bad");
+      if (sound) beep("bad");
+    }
+    const art = res === lastRes && el.querySelector(`article[data-ret="${i}"]`); // another package may have been scanned meanwhile
+    if (art) art.outerHTML = returnCard(res.returns[i], i);
+    $("#scan")?.focus();
+  }
+
   function show(res) {
     const out = $("#out");
+    if ((res.returns || []).length) {
+      const n = res.returns.length;
+      out.innerHTML = `<div class="sc-summary"><b>${esc(res.code)}</b> · store return · ${n} item${n === 1 ? "" : "s"}${res.practice ? " · practice" : ""}</div>${res.returns.map(returnCard).join("")}`;
+      if (sound) beep(res.returns.every((r) => r.shipped === "TRUE") ? "warn" : "ok");
+      return;
+    }
     if (!res.found && res.results.length === 0) {
+      // a label has more than one barcode: the small one of a UPS label is only the ZIP code, the square one is not a tracking number
+      const wrong = /^420\d{5}(\d{4})?$/.test(res.code) ? "That is the ZIP code barcode. Scan the long barcode under the tracking number." : res.code.startsWith("[)>") ? "That is the square barcode. Scan the long barcode under the tracking number." : "";
       out.innerHTML = `<article class="scard crit big"><div class="sc-main"><div class="sc-top"><span class="pill s-crit sc-title">NOT FOUND</span></div>
-        <h3>${esc(res.code)}</h3><p class="sc-msg">No order has this tracking number. Check the number and try again.</p></div></article>`;
+        <h3>${esc(res.code)}</h3><p class="sc-msg">${wrong || "No order or store return has this tracking number. Check the number and try again. A new store return shows up here after the Returns tab has read it from the returns sheet."}</p></div></article>`;
       if (sound) beep("bad");
       return;
     }
@@ -174,9 +237,9 @@ export async function mount(el, params, ctx) {
     }
   }
 
-  async function previewLabel(rn) {
+  async function previewLabel(url) {
     try {
-      const pages = await labelPages(`/api/label?rn=${rn}`);
+      const pages = await labelPages(url);
       await dialog({ title: "Label preview", wide: true, body: pages.map((p) => `<img alt="" src="${p.img}" style="max-width:100%;border:1px solid var(--line);border-radius:6px">`).join(""), actions: [["Close", "close"]] });
     } catch (e) { toast(e.message, "bad"); }
   }
@@ -237,6 +300,9 @@ export async function mount(el, params, ctx) {
     } else if (t.closest("[data-sample]")) {
       $("#scan").value = t.closest("[data-sample]").dataset.sample;
       doScan($("#scan").value);
+    } else if (t.closest("[data-retact]")) {
+      const btn = t.closest("[data-retact]");
+      returnAction(btn.dataset.retact, +btn.dataset.i, btn);
     } else if (t.closest("[data-pnr]")) {
       setPnr(idx("pnr"), true);
     } else if (t.closest("[data-received]")) {
@@ -250,7 +316,7 @@ export async function mount(el, params, ctx) {
     } else if (t.closest("[data-pnrundo]")) {
       setPnr(idx("pnrundo"), false);
     } else if (t.closest("[data-preview]")) {
-      previewLabel(lastRes.results[idx("preview")].rn);
+      previewLabel(`/api/label?rn=${lastRes.results[idx("preview")].rn}`);
     } else if (t.closest("[data-reprint]")) {
       const i = idx("reprint");
       queue = queue.then(() => printResult(lastRes.results[i], i, lastRes.code, { reprint: true }));

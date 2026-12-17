@@ -26,7 +26,8 @@ pub const TABS: [&str; 15] = ["dashboard", "scan", "cards", "stockuse", "orders"
 /// The tabs that used to be for admins only: a member sees one only when it is ticked for them (an old "every tab" member does not get them).
 pub const ADMIN_TABS: [&str; 6] = ["worklog", "amazon", "audit", "import", "team", "admin"];
 /// Data that belongs to one tab (any of the tabs listed may read it). Shared data (orders, meta ...) stays open to every signed-in person.
-const API_TABS: [(&str, &[&str]); 7] = [
+const API_TABS: [(&str, &[&str]); 8] = [
+    ("/api/returns/label", &["returns", "cards", "scan"]), // (the first match counts) the Scan page prints return labels too
     ("/api/stockuse", &["stockuse", "cards"]),
     ("/api/checklist", &["checklist"]),
     ("/api/timeframe", &["timeframe"]),

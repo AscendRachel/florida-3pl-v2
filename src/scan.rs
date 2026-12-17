@@ -10,6 +10,9 @@
 //!     received >= expected  -> COMPLETE: print the label, mark shipped
 //!     received <  expected  -> HOLD (set Item On Hold + Hold Date); if it has been on hold more than 24 hours: OVERDUE, which is
 //!                              still a hold: no label, not shipped, back on the shelf, and the PH team is told (an order only ships complete)
+//!
+//! A number that no order has is looked up in the store returns (the UPS or FedEx label on a package a customer sent back): its returns are
+//! shown, and the operator prints the return label to Amazon from there.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -81,9 +84,12 @@ fn tokens(k: &str) -> Vec<String> {
 /// What the scanner read, as the tracking number printed on the label. A USPS label (Parcel Select, delivered by the post office) carries a
 /// longer barcode: the code 420 and the ZIP code (5 or 9 digits) in front of the real tracking number, which begins with 9 (for example
 /// 9361 2897 4107 0517 7751 28 is read as 420 32811 9361289741070517775128). Those leading digits are taken off. Amazon (TBA...) and other
-/// numbers are left as they are.
+/// numbers are left as they are. A UPS number typed with the spaces of the label (1Z F36 7V1 03 0581 2371) loses them.
 pub fn clean_code(raw: &str) -> String {
     let code = raw.trim().to_uppercase();
+    if code.starts_with("1Z") {
+        return code.split_whitespace().collect();
+    }
     if code.len() < 28 || !code.bytes().all(|c| c.is_ascii_digit()) || !code.starts_with("420") {
         return code;
     }
@@ -318,9 +324,6 @@ async fn scan_code(tx: &mut Tx<'_>, sch: &Schema, who: &str, code: &str, dry: bo
         }
         results.push(res);
     }
-    if found.is_empty() && !dry {
-        log(tx, who, &code, None, "notfound", "").await?;
-    }
     Ok(json!({ "code": code, "found": !found.is_empty(), "practice": dry, "results": results }))
 }
 
@@ -438,8 +441,18 @@ async fn scan_action(u: crate::auth::User, s: AppState, action: String, b: Value
     let dry = b.get("dry").and_then(Value::as_bool).unwrap_or(false);
     let code = clean_code(b.get("code").and_then(Value::as_str).unwrap_or(""));
     let rn = ival(&b, "rn", 0) as u64;
+    if action == "storereturn" {
+        // the return label to Amazon was printed (or the tick is taken back)
+        let (rid, on) = (b.get("rid").and_then(Value::as_str).unwrap_or(""), b.get("on").and_then(Value::as_bool).unwrap_or(false));
+        if dry {
+            return Ok(Json(json!({ "row": Value::Null })));
+        }
+        let row = crate::returns::set_shipped(&s, &u, rid, on).await?;
+        s.bump();
+        return Ok(Json(json!({ "row": row })));
+    }
     let mut tx = s.db.begin().await?;
-    let out = match action.as_str() {
+    let mut out = match action.as_str() {
         "scan" => scan_code(&mut tx, &sch, &who, &code, dry).await?,
         "count" => count_items(&mut tx, &sch, &who, rn, &code, ival(&b, "items", -1), dry).await?,
         // an older page's "Ship now" on an overdue hold: holds no longer ship before they are complete
@@ -448,6 +461,16 @@ async fn scan_action(u: crate::auth::User, s: AppState, action: String, b: Value
         "confirm" => confirm(&mut tx, &sch, &who, rn, b.get("kind").and_then(Value::as_str).unwrap_or(""), dry, &code).await?,
         _ => return Err(AppError::NotFound),
     };
+    if action == "scan" && out["found"] == false {
+        // no order has the number: is it a package a customer sent back?
+        let returns = crate::returns::find_by_tracking(&s, &code).await?;
+        if !dry {
+            let rids: Vec<&str> = returns.iter().filter_map(|r| r["rid"].as_str()).collect();
+            let note: String = rids.join(", ").chars().take(200).collect();
+            log(&mut tx, &who, &code, None, if returns.is_empty() { "notfound" } else { "storereturn" }, &note).await?;
+        }
+        out["returns"] = json!(returns);
+    }
     tx.commit().await?;
     if !dry {
         s.bump();
@@ -592,5 +615,6 @@ mod clean_code_tests {
         assert_eq!(clean_code("9361289741070517775128"), "9361289741070517775128");
         assert_eq!(clean_code("420328119"), "420328119");
         assert_eq!(clean_code("543413059330"), "543413059330");
+        assert_eq!(clean_code("1z F36 7V1 03 0581 2371"), "1ZF367V10305812371");
     }
 }

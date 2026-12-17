@@ -495,6 +495,35 @@ pub async fn returns_get(_u: CurrentUser, State(s): State<AppState>) -> AppResul
     Ok(Json(json!({ "rows": rows, "status": status(&s).await?, "locks": lk, "labels": labels })))
 }
 
+/// Is the scanned code one of the numbers in a return's tracking cell? The cell can hold several. The barcode of a FedEx label is 34 digits
+/// and ends with the 12 digits that are printed as the tracking number.
+fn tracking_matches(cell: &str, code: &str) -> bool {
+    let fedex = (code.len() == 34 && code.starts_with("96") && code.bytes().all(|c| c.is_ascii_digit())).then(|| &code[22..]);
+    let plain: String = cell.to_uppercase().chars().filter(|c| !c.is_whitespace()).collect();
+    plain.split(|c: char| !c.is_ascii_alphanumeric()).any(|t| !t.is_empty() && (t == code || Some(t) == fedex))
+}
+
+/// The store returns with this tracking number (customer to warehouse), for the Scan page.
+pub async fn find_by_tracking(s: &AppState, code: &str) -> AppResult<Vec<Value>> {
+    let mut rows: Vec<Map<String, Value>> =
+        sqlx::query(&format!("{RET_SELECT} WHERE removed = 0 ORDER BY id")).fetch_all(&s.db).await?.iter().map(|r| public_row(ret_map(r))).filter(|r| tracking_matches(r["tracking"].as_str().unwrap_or(""), code)).collect();
+    let imgs = images(s, &rows).await?;
+    for r in rows.iter_mut() {
+        let id = r["id"].as_u64().unwrap_or(0);
+        r.insert("image".into(), json!(imgs.get(&id).cloned().unwrap_or_default()));
+    }
+    Ok(rows.into_iter().map(Value::Object).collect())
+}
+
+/// Tick or untick Shipped to Amazon of a return from the Scan page (the same rules as in the Returns tab).
+pub async fn set_shipped(s: &AppState, u: &User, rid: &str, on: bool) -> AppResult<Value> {
+    let reason = returns_blocked(&Locks::load(s).await?, u, "shipped", rid);
+    if !reason.is_empty() {
+        return Err(AppError::bad(reason));
+    }
+    edit_return(s, u, rid, "shipped", &json!(on), false).await
+}
+
 fn norm_when(s: &str) -> String {
     let s = s.trim();
     for (fmt, time) in [("%B %d, %Y", false), ("%b %d, %Y", false), ("%Y-%m-%d", false), ("%m/%d/%Y", false), ("%Y-%m-%d %H:%M", true), ("%Y-%m-%d %H:%M:%S", true), ("%m/%d/%Y %H:%M:%S", true), ("%m/%d/%Y %H:%M", true)] {
@@ -906,3 +935,17 @@ pub fn start_scheduler(s: AppState) {
     });
 }
 
+#[cfg(test)]
+mod scan_tests {
+    use super::tracking_matches;
+
+    #[test]
+    fn a_scanned_label_finds_its_return() {
+        assert!(tracking_matches("1ZF367V10305812371", "1ZF367V10305812371"));
+        assert!(tracking_matches("1Z F36 7V1 03 0581 2371", "1ZF367V10305812371"));
+        assert!(tracking_matches("541256047824, 541256047813", "541256047813"));
+        assert!(tracking_matches("541256047824, 541256047813", "9622001900005412560400541256047813"));
+        assert!(!tracking_matches("541256047824, 541256047813", "54125604781"));
+        assert!(!tracking_matches("", "1ZF367V10305812371"));
+    }
+}
