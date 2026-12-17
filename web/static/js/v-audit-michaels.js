@@ -8,8 +8,8 @@ const KINDS = ["Customer name", "Address", "QTY"];
 export async function mountMichaels(el, subMenu) {
   let d = null, tab = "open", kind = "", q = "", known = null, busy = false;
   el.innerHTML = `<div class="section-head"><div><div class="eyebrow">${esc(brand.name)}</div><h2>Audit</h2>${subMenu}
-      <p>Upload the Michael's orders file. Each order is found in All Orders by its <b>Store Order No.</b>, and its <b>customer name</b>, <b>address</b> and <b>QTY</b> are compared. An order with several products is compared product by product. When an order was processed again, the first row (cancelled, refunded, returned, not received, or named in the Notes of the new row) is not counted. Capitals, spaces and punctuation are ignored. All Orders is not changed: fix the row there and it leaves this list.</p></div></div>
-    <div class="card"><label class="dropzone" id="mkDrop"><input type="file" id="mkFile" accept=".xlsx,.csv" hidden><b>Choose the Michael's file (.xlsx or .csv)</b><span class="muted">or drag it here</span></label></div>
+      <p>Upload the Michael's orders file. Each order is found in All Orders by its <b>Store Order No.</b>, and its <b>customer name</b>, <b>address</b> and <b>QTY</b> are compared. An order with several products is compared product by product. When an order was processed again, the first row (cancelled, refunded, returned, not received, or named in the Notes of the new row) is not counted. Capitals, spaces and punctuation are ignored. All Orders is not changed: fix the row there and it leaves this list. The lists show only the last file you uploaded.</p></div></div>
+    <div class="card mk-drop"><label class="dropzone" id="mkDrop"><input type="file" id="mkFile" accept=".xlsx,.csv" hidden><b>Choose the Michael's file (.xlsx or .csv)</b><span class="muted">or drag it here</span></label></div>
     <div id="mkResult"></div>
     <div class="panel"><div class="btnrow" style="align-items:end"><div class="btnrow" id="mkTabs"></div>
       <label class="field" style="margin:0"><span>Difference</span><select id="mkKind"><option value="">All</option>${KINDS.map((k) => `<option>${k}</option>`).join("")}</select></label>
@@ -36,7 +36,7 @@ export async function mountMichaels(el, subMenu) {
     });
     $("#mkTabs").innerHTML = TABS.map(([k, l]) => `<button class="btn small${tab === k ? " primary" : ""}" data-tab="${k}">${l} · ${fmt(d[k + "_total"])}</button>`).join("");
     $("#mkKind").disabled = miss;
-    $("#mkNote").textContent = (d.orders ? `${fmt(d.orders)} Michael's orders compared. Last file read ${d.last}.` : "") + (total > all.length ? ` Showing the first ${fmt(all.length)}.` : "");
+    $("#mkNote").textContent = (d.orders ? `${fmt(d.orders)} orders in the last file, read ${d.last}.` : "") + (total > all.length ? ` Showing the first ${fmt(all.length)}.` : "");
     $("#mkHead").innerHTML = `<tr>${(miss ? ["Store order", "Customer", "Product and QTY"] : ["Order", "What is different", "Status", ""]).map((h) => `<th>${h}</th>`).join("")}</tr>`;
     const none = q || (kind && !miss) ? "Nothing matches." : !d.orders ? "Choose the Michael's file above first." : miss ? "Every order of the file is in All Orders." : tab === "open" ? "No differences to check." : "Nothing has been marked correct.";
     $("#mkRows").innerHTML = rows.map(miss ? gone : row).join("") || `<tr><td colspan="4" class="empty">${none}</td></tr>`;

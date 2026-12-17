@@ -3,7 +3,7 @@
 //! Checked per order: the customer name, the address and the QTY of each product. Capitals, spaces and punctuation do not count as a
 //! difference ("12 Main St.  Tampa" is "12 main st, tampa"). The file is kept, and the comparison is made live: an order leaves the list as
 //! soon as All Orders is corrected. An order that was processed again has the same product on two rows: the first one (cancelled, refunded,
-//! returned, not received, or named in the Notes of the new one) does not count. A newer file replaces the lines of the orders it holds. All Orders itself is never changed.
+//! returned, not received, or named in the Notes of the new one) does not count. The lists show the last file only: each upload replaces the one before. All Orders itself is never changed.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -322,15 +322,7 @@ pub async fn upload(CurrentUser(u): CurrentUser, State(s): State<AppState>, head
     }
     let now = now_minute();
     let mut tx = s.db.begin().await?;
-    let keys: Vec<&str> = orders.keys().copied().collect();
-    for part in keys.chunks(1000) {
-        let sql = format!("DELETE FROM michaels_items WHERE order_no IN ({})", vec!["?"; part.len()].join(","));
-        let mut q = sqlx::query(&sql);
-        for k in part {
-            q = q.bind(*k);
-        }
-        q.execute(&mut *tx).await?;
-    }
+    sqlx::query("DELETE FROM michaels_items").execute(&mut *tx).await?; // only the file that is uploaded now counts
     let lines: Vec<(usize, &Item)> = orders.values().flat_map(|v| v.iter().enumerate().map(|(n, i)| (n, *i))).collect();
     for part in lines.chunks(500) {
         let sql = format!("INSERT INTO michaels_items (order_no, line, product, customer, address, qty, last_seen) VALUES {}", vec!["(?,?,?,?,?,?,?)"; part.len()].join(","));
@@ -343,9 +335,8 @@ pub async fn upload(CurrentUser(u): CurrentUser, State(s): State<AppState>, head
     tx.commit().await?;
     CHANGED.fetch_add(1, Ordering::Relaxed);
     let o = compare(&s).await?;
-    let here = |v: &&Value| orders.contains_key(v["order"].as_str().unwrap_or(""));
-    let bad = o.flagged.iter().filter(here).filter(|v| v["ok"].is_null()).count();
-    let missing = o.missing.iter().filter(here).count();
+    let bad = o.flagged.iter().filter(|v| v["ok"].is_null()).count();
+    let missing = o.missing.len();
     Ok(Json(json!({ "file": name, "lines": items.len(), "orders": orders.len(), "different": bad, "missing": missing, "same": orders.len().saturating_sub(bad + missing) })))
 }
 

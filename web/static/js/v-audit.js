@@ -4,7 +4,7 @@ import { $, api, brand, debounce, esc, fmt, toast } from "./util.js";
 import { mountMichaels } from "./v-audit-michaels.js";
 
 /** The two audits of the menu: #audit (Amazon) and #audit?m=michaels. */
-const subMenu = (on) => `<nav class="au-sub" aria-label="Audit">${[["", "Amazon"], ["michaels", "Michael's"]].map(([m, l]) => `<a class="btn${on === m ? " primary" : ""}" href="#audit${m ? `?m=${m}` : ""}"${on === m ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
+const subMenu = (on) => `<nav class="au-sub" aria-label="Audit">${[["", "Amazon"], ["michaels", "Store"]].map(([m, l]) => `<a class="btn${on === m ? " primary" : ""}" href="#audit${m ? `?m=${m}` : ""}"${on === m ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
 
 export async function mount(el, params) {
   if (params.get("m") === "michaels") return mountMichaels(el, subMenu("michaels"));

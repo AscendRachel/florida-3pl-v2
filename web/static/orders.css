@@ -539,3 +539,14 @@ body.colmoving, body.colmoving * { cursor: grabbing !important; user-select: non
 .mk-diff > small { display: block; }
 .mk-diff > div { display: grid; grid-template-columns: 80px 1fr; gap: 8px; }
 .mk-bad { color: var(--crit); font-weight: 600; }
+/* both Audit pages: the full width of the window, like All Orders */
+main:has(.au-sub) { max-width: none; padding: 14px 20px 40px; }
+main:has(.au-sub) .section-head { margin-bottom: 12px; }
+main:has(.au-sub) .section-head > div, main:has(.au-sub) .section-head p { max-width: none; width: 100%; }
+.mk-drop { padding: 10px; margin-bottom: 12px; }
+.mk-drop .dropzone { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 4px 10px; padding: 16px; margin: 0; }
+.au-table, .mk-table { width: 100%; }
+.au-table th:first-child, .mk-table th:first-child { width: 240px; }
+.au-table th:nth-child(4) { width: 90px; }
+.au-table th:nth-child(5), .au-table th:nth-child(6), .mk-table th:nth-child(3):nth-last-child(2), .mk-table th:nth-child(4) { width: 210px; }
+.au-table th:nth-child(2), .au-table th:nth-child(3) { width: 35%; }
