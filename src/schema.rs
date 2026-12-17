@@ -23,6 +23,8 @@ const PROTECTED_SCAN: [&str; 24] = [
     "Hold Date", "Updated by", "SHIPPED TO  CUSTOMER DATE", "SHIPPED TO  AMAZON DATE", "Store", "Notes", "Items Received",
 ];
 const PROTECTED_CARDS: [&str; 4] = ["Tracking Status", "ITEM ON HOLD", "To Void", "Stock"];
+/// Written by the Amazon import.
+const PROTECTED_AMAZON: [&str; 1] = ["Shipping Address"];
 const PROTECTED_DASHBOARD: [&str; 1] = ["Source Delivery Days"];
 
 /// Calculated columns: the one on the left is always the columns on the right written one after the other.
@@ -123,6 +125,8 @@ impl Schema {
             "A summary card on All Orders counts it"
         } else if PROTECTED_DASHBOARD.contains(&header) {
             "A Dashboard card counts it"
+        } else if PROTECTED_AMAZON.contains(&header) {
+            "The Amazon import fills it"
         } else {
             ""
         }

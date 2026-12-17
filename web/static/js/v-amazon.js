@@ -7,18 +7,18 @@ export async function mount(el, params, ctx) {
   const canAudit = ctx.isAdmin() || !!ctx.me?.tabs?.includes("audit");
   const draw = () => {
     el.innerHTML = `<div class="section-head"><div><div class="eyebrow">${esc(brand.name)}</div><h2>Amazon Orders</h2>
-      <p>Upload the orders file you download from Amazon (.csv). Each line is matched to an All Orders row by <b>Order ID</b> = Source Order Number, and by product title when an order has several items. The <b>Carrier Tracking #</b> goes into Source Tracking Number and the <b>Delivery Status</b> updates Source Order Status. You see the result first and nothing changes until you confirm.</p></div></div>
+      <p>Upload the orders file you download from Amazon (.csv). Each line is matched to an All Orders row by <b>Order ID</b> = Source Order Number, and by product title when an order has several items. The <b>Carrier Tracking #</b> goes into Source Tracking Number and the <b>Delivery Status</b> updates Source Order Status. The <b>Shipping Address</b> goes into the Shipping Address column. You see the result first and nothing changes until you confirm.</p></div></div>
       <div class="card">
         <label class="dropzone" id="drop"><input type="file" id="file" accept=".csv" hidden>
           <b>${plan ? esc(plan.file) : "Choose the Amazon .csv file"}</b><span class="muted">${plan ? "Choose a different file" : "or drag it here"}</span></label>
-        <p class="hint">Rows that are already <b>Delivered, Refunded, For Refund or Cancelled</b> are left exactly as they are (nothing is rewritten), so a whole month's file is safe. Several items of one store order are Partially Delivered until the last one has arrived, then all become Delivered.</p>
+        <p class="hint">Rows that are already <b>Delivered, Refunded, For Refund or Cancelled</b> keep everything they have (only an empty Brand or Shipping Address is filled in), so a whole month's file is safe. Several items of one store order are Partially Delivered until the last one has arrived, then all become Delivered.</p>
       </div>
       <div id="result">${plan ? preview() : ""}</div>`;
   };
 
   const preview = () => {
     const p = plan;
-    const cards = [["Lines in the file", p.lines, ""], ["Rows matched in All Orders", p.matched_rows, "ok"], ["Already finished, left alone", p.skipped_done, "neutral"], ["Tracking numbers added", p.tracking_added, "info"], ["Statuses changed", p.status_changed, "warn"], ["Delivery dates set or moved", p.dates_changed, "info"], ["Brands filled in", p.brands_added, "info"],
+    const cards = [["Lines in the file", p.lines, ""], ["Rows matched in All Orders", p.matched_rows, "ok"], ["Already finished, left alone", p.skipped_done, "neutral"], ["Tracking numbers added", p.tracking_added, "info"], ["Statuses changed", p.status_changed, "warn"], ["Delivery dates set or moved", p.dates_changed, "info"], ["Brands filled in", p.brands_added, "info"], ["Shipping addresses written", p.addresses_set, "info"],
       ["Orders not in All Orders", p.unmatched_total, p.unmatched_total ? "neutral" : ""], ["Could not tell which item", p.unsure.length, p.unsure.length ? "crit" : ""]];
     const trk = (c) => (c.changes["Source Tracking Number"] ? `<div class="mono" style="font-size:12px">${esc(c.was["Source Tracking Number"].replace(/\s*\|\s*/g, " | ").replace(/\n/g, " ") || "(blank)")} <span class="muted">→</span> ${esc(c.changes["Source Tracking Number"].replace(/\|/g, " | "))}</div>` : "");
     const st = (c) => (c.changes["Source Order Status"] ? `${esc(c.was["Source Order Status"] || "(blank)")} <span class="muted">→</span> <b>${esc(c.changes["Source Order Status"])}</b>` : '<span class="muted">—</span>');
@@ -34,8 +34,8 @@ export async function mount(el, params, ctx) {
         <div>${p.changed_total ? `<b>${fmt(p.changed_total)}</b> rows will change.` : "Nothing to change: All Orders already matches this file."}</div>
         ${p.changed_total ? `<button class="btn primary" id="apply" ${busy ? "disabled" : ""}>Apply to All Orders</button>` : ""}</div></div>
       ${p.changed_total ? `<div class="panel"><b>The changes</b>${p.changed_total > p.shown.length ? ` <span class="muted">(first ${p.shown.length} of ${fmt(p.changed_total)})</span>` : ""}
-        <div class="tablewrap" style="max-height:420px;margin-top:8px"><table><thead><tr><th>Label</th><th>Amazon order</th><th>Product</th><th>Tracking</th><th>Status</th><th>Delivery date</th><th>Brand</th></tr></thead><tbody>
-        ${p.shown.map((c) => `<tr><td>${esc(c.label)}</td><td class="mono">${esc(c.order)}</td><td class="clip" title="${esc(c.title)}">${esc(c.title)}</td><td>${trk(c) || '<span class="muted">—</span>'}</td><td>${st(c)}</td><td>${dd(c)}</td><td>${c.changes["Brand"] ? esc(c.changes["Brand"]) : '<span class="muted">—</span>'}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+        <div class="tablewrap" style="max-height:420px;margin-top:8px"><table><thead><tr><th>Label</th><th>Amazon order</th><th>Product</th><th>Tracking</th><th>Status</th><th>Delivery date</th><th>Brand</th><th>Shipping address</th></tr></thead><tbody>
+        ${p.shown.map((c) => `<tr><td>${esc(c.label)}</td><td class="mono">${esc(c.order)}</td><td class="clip" title="${esc(c.title)}">${esc(c.title)}</td><td>${trk(c) || '<span class="muted">—</span>'}</td><td>${st(c)}</td><td>${dd(c)}</td><td>${c.changes["Brand"] ? esc(c.changes["Brand"]) : '<span class="muted">—</span>'}</td><td class="clip" title="${esc(c.changes["Shipping Address"] || "")}">${c.changes["Shipping Address"] ? esc(c.changes["Shipping Address"]) : '<span class="muted">—</span>'}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       ${p.unsure.length ? `<div class="panel"><b>Could not tell which item (skipped)</b><div class="tablewrap" style="max-height:240px;margin-top:8px"><table><tbody>${p.unsure.map((u) => `<tr><td class="mono">${esc(u.order)}</td><td class="clip">${esc(u.title)}</td><td class="muted">${esc(u.why)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       ${p.unmatched_total ? `<details class="panel"><summary><b>${fmt(p.unmatched_total)}</b> orders in the file are not in All Orders (skipped)</summary><div class="tablewrap" style="max-height:260px;margin-top:8px"><table><tbody>${p.unmatched_orders.map((u) => `<tr><td class="mono">${esc(u.order)}</td><td class="clip">${esc(u.title)}</td></tr>`).join("")}</tbody></table></div>${p.unmatched_total > p.unmatched_orders.length ? `<p class="hint">Showing the first ${p.unmatched_orders.length}.</p>` : ""}</details>` : ""}`;
   };
@@ -61,7 +61,7 @@ export async function mount(el, params, ctx) {
         const out = await api("/api/amazon/apply", { token: plan.token });
         const done = plan;
         plan = null; busy = false; draw();
-        $("#result").innerHTML = `<div class="banner" style="background:var(--ok-bg);color:var(--ok)">Done. ${fmt(out.rows)} rows updated: ${fmt(out.tracking_added)} tracking numbers added, ${fmt(out.status_changed)} statuses changed, ${fmt(out.dates_changed || 0)} delivery dates set or moved, ${fmt(out.brands_added || 0)} brands filled in. Every change is in the cell's edit history as "Amazon import".</div>`;
+        $("#result").innerHTML = `<div class="banner" style="background:var(--ok-bg);color:var(--ok)">Done. ${fmt(out.rows)} rows updated: ${fmt(out.tracking_added)} tracking numbers added, ${fmt(out.status_changed)} statuses changed, ${fmt(out.dates_changed || 0)} delivery dates set or moved, ${fmt(out.brands_added || 0)} brands filled in, ${fmt(out.addresses_set || 0)} shipping addresses written. Every change is in the cell's edit history as "Amazon import".</div>`;
         toast("Amazon file applied.");
       } catch (err) { busy = false; toast(err.message, "bad"); const b = $("#apply"); if (b) b.disabled = false; }
     }

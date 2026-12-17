@@ -9,6 +9,7 @@
 //!                           a row the file lists on 2 lines (2 parcels) gets both, separated by |; no tracking in the file for the row: kept as it is
 //!   Source Order Status     from Delivery Status: Delivered / In Transit. (Unfulfilled is a row with no Amazon order number; the file never sets it.)
 //!   Brand                   the product's Brand (or Manufacturer), only into an EMPTY Brand cell; also on finished rows
+//!   Shipping Address        the file's Shipping Address (where Amazon delivers the item); on a finished row only into an EMPTY cell
 //!   Delivery Date           from the file's expected delivery date, when the row has none or Amazon moved it later (an earlier date in the file never replaces the one in All Orders)
 //!   Delivered to Warehouse Date  when the row becomes Delivered: that same date
 //! Rows that are already Delivered, Refunded, For Refund or Cancelled are left exactly as they are (tracking and status), because a
@@ -147,6 +148,7 @@ pub struct Line {
     pub eta: String,
     pub eta_column: Option<String>,
     pub brand: String,
+    pub address: String,
     pub qty: i64,
 }
 
@@ -182,6 +184,7 @@ pub fn read_lines(data: &[u8]) -> AppResult<Vec<Line>> {
             eta: eta.as_ref().map(|c| parse_date(&get(&r, c))).unwrap_or_default(),
             eta_column: eta.clone(),
             brand,
+            address: get(&r, "Shipping Address").split_whitespace().collect::<Vec<_>>().join(" "),
             qty,
         });
     }
@@ -225,6 +228,7 @@ pub struct OrderRow {
     pub items: String,
     pub ddate: String,
     pub brand: String,
+    pub address: String,
 }
 
 pub fn build_plan(rows: &[OrderRow], lines: &[Line]) -> Plan {
@@ -282,11 +286,27 @@ pub fn build_plan(rows: &[OrderRow], lines: &[Line]) -> Plan {
         let r = row_by_rn[rn];
         let brand = got.iter().map(|l| l.brand.clone()).find(|b| !b.is_empty()).unwrap_or_default();
         let brand = if !brand.is_empty() && r.brand.trim().is_empty() { brand } else { String::new() }; // only an empty Brand cell is filled
+        // 2 parcels to 2 addresses: both are written
+        let mut address: Vec<&str> = vec![];
+        for l in got {
+            if !l.address.is_empty() && !address.contains(&l.address.as_str()) {
+                address.push(&l.address);
+            }
+        }
+        let address = address.join(" | ");
         if is_done(&r.status) {
+            // a finished row: only its empty Brand and Shipping Address are filled
+            let mut ch: Vec<(String, String)> = vec![];
             if !brand.is_empty() {
-                changes.insert(*rn, vec![("Brand".into(), brand)]); // a finished row: only its empty Brand is filled
-            } else {
+                ch.push(("Brand".into(), brand));
+            }
+            if !address.is_empty() && r.address.trim().is_empty() {
+                ch.push(("Shipping Address".into(), address));
+            }
+            if ch.is_empty() {
                 skipped_done += 1;
+            } else {
+                changes.insert(*rn, ch);
             }
             continue;
         }
@@ -336,6 +356,9 @@ pub fn build_plan(rows: &[OrderRow], lines: &[Line]) -> Plan {
         let mut ch: Vec<(String, String)> = vec![];
         if !brand.is_empty() {
             ch.push(("Brand".into(), brand));
+        }
+        if !address.is_empty() && address != r.address.trim() {
+            ch.push(("Shipping Address".into(), address));
         }
         let est = got.iter().filter(|l| !l.eta.is_empty()).map(|l| l.eta.clone()).max().unwrap_or_default(); // the date Amazon now gives for this row
         est_of.insert(*rn, est.clone());
@@ -423,7 +446,7 @@ pub fn build_plan(rows: &[OrderRow], lines: &[Line]) -> Plan {
     let count = |key: &str| changes.values().filter(|c| c.iter().any(|(k, _)| k == key)).count();
     let summary = json!({
         "lines": lines.len(), "orders": lines_by_order.len(), "matched_rows": assigned.len(), "skipped_done": skipped_done,
-        "tracking_added": count("Source Tracking Number"), "status_changed": count("Source Order Status"), "dates_changed": count("Delivery Date"), "brands_added": count("Brand"),
+        "tracking_added": count("Source Tracking Number"), "status_changed": count("Source Order Status"), "dates_changed": count("Delivery Date"), "brands_added": count("Brand"), "addresses_set": count("Shipping Address"),
         "eta_column": lines.iter().find_map(|l| l.eta_column.clone()), "eta_found": lines.iter().filter(|l| !l.eta.is_empty()).count(),
         "moves": moves.iter().map(|(k, n)| json!({ "move": k, "n": n })).collect::<Vec<_>>(),
         "unmatched_orders": unmatched, "unsure": unsure,
@@ -432,7 +455,7 @@ pub fn build_plan(rows: &[OrderRow], lines: &[Line]) -> Plan {
         .into_iter()
         .map(|(rn, ch)| {
             let r = row_by_rn[&rn];
-            (rn, Change { changes: ch, label: r.label.clone(), order: r.order.clone(), title: r.title.clone(), was: json!({ "Source Tracking Number": r.tracking, "Source Order Status": r.status, "Delivery Date": r.ddate }) })
+            (rn, Change { changes: ch, label: r.label.clone(), order: r.order.clone(), title: r.title.clone(), was: json!({ "Source Tracking Number": r.tracking, "Source Order Status": r.status, "Delivery Date": r.ddate, "Shipping Address": r.address }) })
         })
         .collect();
     Plan { summary, changes }
@@ -454,14 +477,14 @@ pub async fn preview(CurrentUser(_a): CurrentUser, State(s): State<AppState>, he
     crate::audit::remember(&s, &lines).await?;
     let mismatched = crate::audit::count_for(&s, &lines).await?;
     let sch = s.schema();
-    let names = ["Source Order Number", "Source Tracking Number", "Source Order Status", "Product Name", "Store Order No.", "Label Number", "QTY", "Items Received", "Delivery Date", "Brand"];
+    let names = ["Source Order Number", "Source Tracking Number", "Source Order Status", "Product Name", "Store Order No.", "Label Number", "QTY", "Items Received", "Delivery Date", "Brand", "Shipping Address"];
     let cols: Vec<String> = names.iter().map(|n| sch.c(n)).collect();
     let db_rows = sqlx::query(&format!("SELECT rn, {} FROM orders_text", cols.join(", "))).fetch_all(&s.db).await?;
     let rows: Vec<OrderRow> = db_rows
         .iter()
         .map(|r| {
             let t = |i: usize| r.try_get_unchecked::<String, _>(i).unwrap_or_default();
-            OrderRow { rn: r.try_get::<u64, _>(0).unwrap_or(0), order: t(1).trim().to_string(), tracking: t(2), status: t(3).trim().to_string(), title: t(4), store: t(5).trim().to_string(), label: t(6), qty: t(7), items: t(8), ddate: t(9), brand: t(10) }
+            OrderRow { rn: r.try_get::<u64, _>(0).unwrap_or(0), order: t(1).trim().to_string(), tracking: t(2), status: t(3).trim().to_string(), title: t(4), store: t(5).trim().to_string(), label: t(6), qty: t(7), items: t(8), ddate: t(9), brand: t(10), address: t(11) }
         })
         .collect();
     let plan = build_plan(&rows, &lines);
@@ -522,24 +545,27 @@ pub async fn apply(CurrentUser(me): CurrentUser, State(s): State<AppState>, Json
             Some(j) => read_text(&mut tx, *rn, j).await?.unwrap_or_default(),
             None => String::new(),
         };
-        let brand = c.changes.iter().find(|(k, _)| k == "Brand").map(|(_, v)| v.clone());
         if is_done(now_status.trim()) {
-            if let Some(brand) = brand {
-                // a finished row: only its empty Brand is filled
-                let cur = match sch.at("Brand") {
-                    Some(j) => read_text(&mut tx, *rn, j).await?.unwrap_or_default(),
-                    None => String::new(),
-                };
-                if cur.trim().is_empty() {
-                    orders_set(&mut tx, &sch, &me.name, *rn, &[("Brand", brand)], "Amazon import").await?;
-                    touched.push(*rn);
-                    continue;
+            // a finished row: only its empty Brand and Shipping Address are filled
+            let mut fill: Vec<(&str, String)> = vec![];
+            for (k, v) in c.changes.iter().filter(|(k, _)| k == "Brand" || k == "Shipping Address") {
+                if let Some(j) = sch.at(k) {
+                    if read_text(&mut tx, *rn, j).await?.unwrap_or_default().trim().is_empty() {
+                        fill.push((k.as_str(), v.clone()));
+                    }
                 }
             }
-            skipped += 1;
+            if fill.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            orders_set(&mut tx, &sch, &me.name, *rn, &fill, "Amazon import").await?;
+            if fill.iter().any(|(k, _)| *k == "Brand") {
+                touched.push(*rn);
+            }
             continue;
         }
-        let values: Vec<(&str, String)> = c.changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let values: Vec<(&str, String)> = c.changes.iter().filter(|(k, _)| k != "Shipping Address" || sch.at(k).is_some()).map(|(k, v)| (k.as_str(), v.clone())).collect();
         orders_set(&mut tx, &sch, &me.name, *rn, &values, "Amazon import").await?;
         if c.changes.iter().any(|(k, v)| k == "Source Order Status" && v == "Delivered") {
             delivered_cleanup(&mut tx, &sch, &me.name, *rn, "Amazon import: row is Delivered").await?;
@@ -556,7 +582,7 @@ pub async fn apply(CurrentUser(me): CurrentUser, State(s): State<AppState>, Json
     s.amazon_plans.lock().unwrap().remove(&token);
     s.bump();
     let sm = &plan.summary;
-    Ok(Json(json!({ "ok": true, "rows": plan.changes.len() - skipped, "tracking_added": sm["tracking_added"], "status_changed": sm["status_changed"], "dates_changed": sm["dates_changed"], "brands_added": sm["brands_added"] })))
+    Ok(Json(json!({ "ok": true, "rows": plan.changes.len() - skipped, "tracking_added": sm["tracking_added"], "status_changed": sm["status_changed"], "dates_changed": sm["dates_changed"], "brands_added": sm["brands_added"], "addresses_set": sm["addresses_set"] })))
 }
 
 #[cfg(test)]
@@ -564,10 +590,10 @@ mod tracking_tests {
     use super::*;
 
     fn row(rn: u64, tracking: &str) -> OrderRow {
-        OrderRow { rn, order: "113-1".into(), tracking: tracking.into(), status: "In Transit".into(), title: "Chair".into(), store: String::new(), label: String::new(), qty: "1".into(), items: String::new(), ddate: String::new(), brand: String::new() }
+        OrderRow { rn, order: "113-1".into(), tracking: tracking.into(), status: "In Transit".into(), title: "Chair".into(), store: String::new(), label: String::new(), qty: "1".into(), items: String::new(), ddate: String::new(), brand: String::new(), address: String::new() }
     }
     fn line(tracking: &str) -> Line {
-        Line { order: "113-1".into(), title: "Chair".into(), tracking: tracking.into(), delivery: "Not Delivered".into(), shipment: "Shipped".into(), eta: String::new(), eta_column: None, brand: String::new(), qty: 1 }
+        Line { order: "113-1".into(), title: "Chair".into(), tracking: tracking.into(), delivery: "Not Delivered".into(), shipment: "Shipped".into(), eta: String::new(), eta_column: None, brand: String::new(), address: String::new(), qty: 1 }
     }
     fn tracking_of(p: &Plan, rn: u64) -> Option<String> {
         p.changes.get(&rn).and_then(|c| c.changes.iter().find(|(k, _)| k == "Source Tracking Number").map(|(_, v)| v.clone()))
@@ -587,6 +613,20 @@ mod tracking_tests {
     fn two_lines_one_of_them_changed() {
         let p = build_plan(&[row(1, "TBA2|TBA3")], &[line("TBA2"), line("TBA9")]);
         assert_eq!(tracking_of(&p, 1).as_deref(), Some("TBA2|TBA9"));
+    }
+    #[test]
+    fn the_shipping_address_is_written_but_a_finished_row_keeps_its_own() {
+        let at = |a: &str| Line { address: a.into(), ..line("TBA1") };
+        let of = |p: &Plan| p.changes.get(&1).and_then(|c| c.changes.iter().find(|(k, _)| k == "Shipping Address").map(|(_, v)| v.clone()));
+        let open = |a: &str| OrderRow { address: a.into(), ..row(1, "TBA1") };
+        let done = |a: &str| OrderRow { status: "Delivered".into(), ..open(a) };
+        assert_eq!(of(&build_plan(&[open("")], &[at("1 A St")])).as_deref(), Some("1 A St"));
+        assert_eq!(of(&build_plan(&[open("2 B St")], &[at("1 A St")])).as_deref(), Some("1 A St"));
+        assert_eq!(of(&build_plan(&[open("1 A St")], &[at("1 A St")])), None);
+        assert_eq!(of(&build_plan(&[open("1 A St")], &[at("")])), None);
+        assert_eq!(of(&build_plan(&[open("")], &[at("1 A St"), at("2 B St")])).as_deref(), Some("1 A St | 2 B St"));
+        assert_eq!(of(&build_plan(&[done("")], &[at("1 A St")])).as_deref(), Some("1 A St"));
+        assert_eq!(of(&build_plan(&[done("2 B St")], &[at("1 A St")])), None);
     }
     #[test]
     fn same_number_no_change_and_empty_keeps() {
