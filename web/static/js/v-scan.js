@@ -110,16 +110,64 @@ export async function mount(el, params, ctx) {
         <div class="muted mono">${esc([r.rid, r.po, r.tracking].filter(Boolean).join(" · "))}</div>
         ${line("Reason", r.reason)}${line("Return status", r.status_cx)}${line("Return due date", day(r.due_date))}${line("Notes", r.notes)}${line("Warehouse notes", r.wh_notes)}
         <p class="sc-msg">${done ? `Processed${r.processed_by ? ` by ${esc(r.processed_by)}` : ""}${r.processed_at ? `, ${esc(day(r.processed_at))}` : ""}.`
-          : hasLabel(r) ? "Check the item, then print the return label to Amazon." : "There is no return label to Amazon yet. Put it in the returns area and tell the PH team."}</p>
+          : hasLabel(r) ? "Printing the return label to Amazon…" : "There is no return label to Amazon yet. Put it in the returns area and tell the PH team."}</p>
         <div class="sc-print" id="ret${i}">${returnButtons(r, i)}</div>
       </div></article>`;
   };
   const returnButtons = (r, i) => {
     const b = (act, text, cls = "") => `<button class="btn small${cls}" data-retact="${act}" data-i="${i}">${text}</button>`;
     const label = hasLabel(r);
-    if (r.shipped === "TRUE") return `${label ? b("reprint", "Print label again") : ""} ${b("undo", "Not shipped (undo)")}`;
+    if (r.shipped === "TRUE") return `${label ? `${b("reprint", "Print label again")} ${b("preview", "Preview")}` : ""} ${b("undo", "Not shipped (undo)")}`;
     return label ? `${b("ship", "Print label and mark shipped to Amazon", " primary")} ${b("reprint", "Only print the label")} ${b("preview", "Preview")}` : b("mark", "Mark shipped to Amazon");
   };
+  const retState = (i, html) => { const n = $("#ret" + i); if (n) n.innerHTML = html; };
+  const retMsg = (i, text) => { const n = el.querySelector(`article[data-ret="${i}"] .sc-msg`); if (n) n.textContent = text; };
+
+  // Like an order's label: as soon as a store return is scanned, the return labels of its items that are not shipped yet print (one print job)
+  // and are marked Shipped to Amazon. One already shipped is not printed again by itself.
+  async function autoPrintReturns(res) {
+    const items = res.returns.map((r, i) => ({ r, i })).filter(({ r }) => r.shipped !== "TRUE" && hasLabel(r));
+    if (!items.length) return;
+    const rs = (i, h) => res === lastRes && retState(i, h), rm = (i, t) => res === lastRes && retMsg(i, t); // only on the cards of this scan
+    if (practice) {
+      items.forEach(({ i }) => rm(i, "Practice mode: the return label is not printed and nothing is saved."));
+      return;
+    }
+    items.forEach(({ i }) => rs(i, `<span class="muted">Getting the return label…</span>`));
+    const ready = [];
+    await Promise.all(items.map(async (it) => {
+      try {
+        ready.push({ ...it, pages: await labelPages(`/api/returns/label?rid=${encodeURIComponent(it.r.rid)}`) });
+      } catch (e) {
+        rm(it.i, "The return label could not be printed.");
+        rs(it.i, `<div class="banner bad" style="margin:0 0 6px">PRINT ERROR: ${esc(e.message)}</div>${returnButtons(it.r, it.i)}`);
+        if (sound) beep("bad");
+      }
+    }));
+    if (!ready.length) return;
+    ready.sort((a, b) => a.i - b.i);
+    ready.forEach(({ i }) => rs(i, `<span class="muted">Printing…</span>`));
+    try {
+      await printPages(ready.flatMap((x) => x.pages));
+    } catch (e) {
+      ready.forEach(({ r, i }) => { rm(i, "The return label could not be printed."); rs(i, `<div class="banner bad" style="margin:0 0 6px">PRINT ERROR: ${esc(e.message)}</div>${returnButtons(r, i)}`); });
+      if (sound) beep("bad");
+      return;
+    }
+    for (const { r, i } of ready) {
+      try {
+        const { row } = await api("/api/scan/storereturn", { rid: r.rid, on: true, dry: false });
+        res.returns[i] = { ...row, image: r.image };
+        const art = res === lastRes && el.querySelector(`article[data-ret="${i}"]`); // another package may have been scanned meanwhile
+        if (art) art.outerHTML = returnCard(res.returns[i], i);
+        rs(i, `<span class="pill s-ok">✓ Return label sent to the printer, marked shipped to Amazon</span> ${returnButtons(res.returns[i], i)}`);
+      } catch (e) {
+        rm(i, "The return label was printed, but Shipped to Amazon could not be ticked.");
+        rs(i, `<div class="banner bad" style="margin:0 0 6px">${esc(e.message)}</div>${returnButtons(r, i)}`);
+      }
+    }
+    refreshSide();
+  }
   async function returnAction(act, i, btn) {
     const r = lastRes.returns[i], url = `/api/returns/label?rid=${encodeURIComponent(r.rid)}`;
     if (act === "preview") return previewLabel(url);
@@ -154,6 +202,7 @@ export async function mount(el, params, ctx) {
       const n = res.returns.length;
       out.innerHTML = `<div class="sc-summary"><b>${esc(res.code)}</b> · store return · ${n} item${n === 1 ? "" : "s"}${res.practice ? " · practice" : ""}</div>${res.returns.map(returnCard).join("")}`;
       if (sound) beep(res.returns.every((r) => r.shipped === "TRUE") ? "warn" : "ok");
+      queue = queue.then(() => autoPrintReturns(res));
       return;
     }
     if (!res.found && res.results.length === 0) {
