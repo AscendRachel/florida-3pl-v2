@@ -1,5 +1,5 @@
 // Order Cards: every order as one card (picture and details), with the filters and the search the warehouse uses every day.
-import { $, api, brand, debounce, dialog, esc, fmt, toast } from "./util.js";
+import { confirmShipNoTba, $, api, brand, debounce, dialog, esc, fmt, toast } from "./util.js";
 import { cardTabs } from "./card-tabs.js";
 import { labelPages, printPages } from "./print.js";
 
@@ -222,6 +222,8 @@ export async function mount(el, params, ctx) {
       if (now !== (cur(k) === "TRUE" ? "TRUE" : "FALSE")) edits.push({ rn: r[0], col: idx(k), value: now });
     }
     if (!edits.length) return;
+    const now = (k) => { const e = edits.find((x) => x.col === idx(k)); return e ? e.value : cur(k); };
+    if (!(await confirmShipNoTba([{ was: cur, now }]))) return toast("Nothing was saved.");
     try {
       const out = await api("/api/cells", { edits });
       edits.forEach((e, i) => { r[e.col + 1] = out.values[i]; });

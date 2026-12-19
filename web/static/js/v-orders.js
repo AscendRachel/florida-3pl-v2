@@ -1,6 +1,6 @@
 // All Orders: the "March" tab as an editable spreadsheet grid (server-side search, filter and sort).
 // Click a cell to select it, type or press Enter / F2 / double-click to edit, arrows / Tab to move, Ctrl+C / V / X / Z work.
-import { $, ago, api, brand, confirmBox, debounce, dialog, esc, fmt, store, toast, tzEastern } from "./util.js";
+import { confirmShipNoTba, $, ago, api, brand, confirmBox, debounce, dialog, esc, fmt, store, toast, tzEastern } from "./util.js";
 import { nextSeries } from "./fill.js";
 import { DUP_COLUMNS, makeFormatter } from "./cond-format.js";
 import { lockReason, lockTip, protectDialog, renameDialog } from "./protect.js";
@@ -405,6 +405,13 @@ export async function mount(el, params, ctx) {
       olds.push({ rn: row[0], col: c.i, value: row[c.i + 1], r: ch.r });
     }
     if (!items.length) return true;
+    const colOf = (key) => cols.find((c) => c.key === key)?.i, shipCol = colOf("Shipped to Customer");
+    const ticked = items.filter((it) => it.col === shipCol && String(it.value).toUpperCase() === "TRUE");
+    if (ticked.length) {
+      const edited = new Map(items.map((it) => [`${it.rn}:${it.col}`, it.value])); // a paste can fill the TBA number in the same go
+      const asked = ticked.map((it) => { const row = rowAt(it.r).slice(), was = (k) => row[colOf(k) + 1]; return { was, now: (k) => edited.get(`${it.rn}:${colOf(k)}`) ?? was(k) }; });
+      if (!(await confirmShipNoTba(asked))) { toast("Nothing was changed."); paint(); return false; }
+    }
     try {
       const out = await api("/api/cells", { edits: items.map(({ rn, col, value }) => ({ rn, col, value })) });
       const { values, v } = out;

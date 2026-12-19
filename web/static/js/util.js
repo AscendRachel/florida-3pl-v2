@@ -143,6 +143,24 @@ export async function confirmBox(title, text, yes = "Yes") {
   return r.value === "yes";
 }
 
+// Before Shipped to Customer is ticked by hand: orders with no TBA number were never scanned (Scan finds a package by that number), so the
+// person is asked first. Items taken from stock have no TBA number of their own and are not asked about.
+// rows: [{ was, now }], each a function that gives the value of a column before and after the edit. Answers true to go on.
+export async function confirmShipNoTba(rows) {
+  const on = (v) => String(v || "").toUpperCase() === "TRUE";
+  const bad = rows.filter(({ was, now }) => on(now("Shipped to Customer")) && !on(was("Shipped to Customer")) && !on(now("Stock")) && !String(now("Source Tracking Number") || "").trim());
+  if (!bad.length) return true;
+  const one = bad.length === 1;
+  const r = await dialog({
+    title: `No TBA number on ${one ? "this order" : `${fmt(bad.length)} orders`}`,
+    body: `<ul>${bad.slice(0, 8).map(({ now }) => `<li><b>${esc(now("Label Number"))}</b> ${esc(now("Customer Name"))}${String(now("Source Order Number") || "").trim() ? "" : ' <span class="muted">(no Source Order Number either)</span>'}</li>`).join("")}${bad.length > 8 ? `<li class="muted">and ${fmt(bad.length - 8)} more</li>` : ""}</ul>
+      <p>The Source Tracking Number is blank, so ${one ? "this package was" : "these packages were"} not scanned. Please do not ship yet: set ${one ? "the package" : "the packages"} aside and ask the PH team to fill in the Amazon order details, then scan.</p>
+      <p>Tick Shipped to Customer anyway?</p>`,
+    actions: [["Cancel", "close", "primary"], ["Tick anyway", "yes"]],
+  });
+  return r.value === "yes";
+}
+
 export function download(href) {
   const a = document.createElement("a");
   a.href = href;
