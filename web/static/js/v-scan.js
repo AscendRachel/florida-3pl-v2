@@ -106,7 +106,7 @@ export async function mount(el, params, ctx) {
           ${late ? `<span class="pill s-crit">Overdue</span>` : ""}${r.refunded === "TRUE" ? `<span class="pill s-neutral">Source refunded</span>` : ""}</div>
         <h3>${esc(r.product || "(no product name)")}</h3>
         ${r.store ? `<div class="sc-store"><span class="muted">Store:</span> <b>${esc(r.store)}</b></div>` : ""}
-        <div class="muted">${esc([r.qty && `Qty ${r.qty}`, r.customer].filter(Boolean).join(" · "))}</div>
+        <div class="muted">${esc([r.qty && `Qty ${r.qty}`, r.customer, (r.ln || []).length ? r.ln.join(" or ") : "no LN number found"].filter(Boolean).join(" · "))}</div>
         <div class="muted mono">${esc([r.rid, r.po, r.tracking].filter(Boolean).join(" · "))}</div>
         ${line("Reason", r.reason)}${line("Return status", r.status_cx)}${line("Return due date", day(r.due_date))}${line("Notes", r.notes)}${line("Warehouse notes", r.wh_notes)}
         <p class="sc-msg">${done ? `Processed${r.processed_by ? ` by ${esc(r.processed_by)}` : ""}${r.processed_at ? `, ${esc(day(r.processed_at))}` : ""}.`
@@ -200,7 +200,8 @@ export async function mount(el, params, ctx) {
     const out = $("#out");
     if ((res.returns || []).length) {
       const n = res.returns.length;
-      out.innerHTML = `<div class="sc-summary"><b>${esc(res.code)}</b> · store return · ${n} item${n === 1 ? "" : "s"}${res.practice ? " · practice" : ""}</div>${res.returns.map(returnCard).join("")}`;
+      const lns = [...new Set(res.returns.flatMap((r) => r.ln || []))];
+      out.innerHTML = `<div class="sc-summary"><b>${esc(res.code)}</b> · store return · ${n} item${n === 1 ? "" : "s"}${lns.length ? ` · ${lns.map(esc).join(", ")}` : ""}${res.practice ? " · practice" : ""}</div>${res.returns.map(returnCard).join("")}`;
       if (sound) beep(res.returns.every((r) => r.shipped === "TRUE") ? "warn" : "ok");
       queue = queue.then(() => autoPrintReturns(res));
       return;

@@ -508,11 +508,42 @@ pub async fn find_by_tracking(s: &AppState, code: &str) -> AppResult<Vec<Value>>
     let mut rows: Vec<Map<String, Value>> =
         sqlx::query(&format!("{RET_SELECT} WHERE removed = 0 ORDER BY id")).fetch_all(&s.db).await?.iter().map(|r| public_row(ret_map(r))).filter(|r| tracking_matches(r["tracking"].as_str().unwrap_or(""), code)).collect();
     let imgs = images(s, &rows).await?;
+    let lns = label_numbers(s, &rows).await?;
     for r in rows.iter_mut() {
         let id = r["id"].as_u64().unwrap_or(0);
         r.insert("image".into(), json!(imgs.get(&id).cloned().unwrap_or_default()));
+        r.insert("ln".into(), json!(lns.get(&id).cloned().unwrap_or_default()));
     }
     Ok(rows.into_iter().map(Value::Object).collect())
+}
+
+/// The Label Number (LN-…) of each return's order in All Orders: the row with its P.O NUMBER (Store Order No.) whose product name shares
+/// the most words with the return's. When rows tie (an order that was processed again), the ones whose label was used come first; if
+/// they still tie, all of them are given.
+async fn label_numbers(s: &AppState, rows: &[Map<String, Value>]) -> AppResult<HashMap<u64, Vec<String>>> {
+    let sch = s.schema();
+    let (po_c, name_c, ln_c, used_c) = (sch.c("Store Order No."), sch.c("Product Name"), sch.c("Label Number"), sch.c("Label Used"));
+    let mut out = HashMap::new();
+    for r in rows {
+        let Some(po) = r["po"].as_str().map(str::trim).filter(|p| !p.is_empty()) else { continue };
+        let sql = format!("SELECT {name_c}, {ln_c}, {used_c} FROM orders_text WHERE {po_c} = ? AND {ln_c} <> '' ORDER BY rn");
+        let cands: Vec<(String, String, bool)> = sqlx::query(&sql).bind(po).fetch_all(&s.db).await?.iter().map(|x| {
+            let g = |i| x.try_get_unchecked::<String, _>(i).unwrap_or_default();
+            (g(0), g(1), g(2).eq_ignore_ascii_case("TRUE"))
+        }).collect();
+        out.insert(r["id"].as_u64().unwrap_or(0), best_labels(r["product"].as_str().unwrap_or(""), &cands));
+    }
+    Ok(out)
+}
+
+/// See `label_numbers`: candidates are (product name, label number, label used).
+fn best_labels(product: &str, cands: &[(String, String, bool)]) -> Vec<String> {
+    let mine = words(product);
+    let score = |c: &(String, String, bool)| (mine.intersection(&words(&c.0)).count(), c.2);
+    let Some(top) = cands.iter().map(score).max() else { return vec![] };
+    let mut lns: Vec<String> = cands.iter().filter(|c| score(c) == top).map(|c| c.1.clone()).collect();
+    lns.dedup();
+    lns
 }
 
 /// Tick or untick Shipped to Amazon of a return from the Scan page (the same rules as in the Returns tab).
@@ -947,5 +978,18 @@ mod scan_tests {
         assert!(tracking_matches("541256047824, 541256047813", "9622001900005412560400541256047813"));
         assert!(!tracking_matches("541256047824, 541256047813", "54125604781"));
         assert!(!tracking_matches("", "1ZF367V10305812371"));
+    }
+
+    #[test]
+    fn the_ln_number_of_the_returned_product() {
+        use super::best_labels;
+        let c = |n: &str, ln: &str, used: bool| (n.to_string(), ln.to_string(), used);
+        let order = [c("Large Safari Animal Balloons Set", "LN-1", true), c("8 Pcs Under the Sea Animal Balloons", "LN-2", true)];
+        assert_eq!(best_labels("8 Pcs Under the Sea Animal Balloons, Large Shark", &order), ["LN-2"]);
+        assert_eq!(best_labels("Large Safari Animal Balloons Set, 8 PCS Giant", &order), ["LN-1"]);
+        // processed again: the row whose label was used
+        assert_eq!(best_labels("Wind Chime Kit", &[c("Wind Chime Kit", "LN-5", false), c("Wind Chime Kit", "LN-9", true)]), ["LN-9"]);
+        assert_eq!(best_labels("Wind Chime Kit", &[c("Wind Chime Kit", "LN-5", true), c("Wind Chime Kit", "LN-9", true)]), ["LN-5", "LN-9"]);
+        assert!(best_labels("Wind Chime Kit", &[]).is_empty());
     }
 }
