@@ -67,7 +67,7 @@ export async function mount(el, params, ctx) {
         <div class="legend-text">${esc(text)}</div></a>`).join("")}</div>
       <div class="dash-tables dash-two">
         ${table("All Orders", data.orders, data.operators, data.orders_total, "Shipped to customer, by the hour")}
-        ${table("Store Returns", data.returns, data.operators, data.returns_total, "Shipped to Amazon, by the hour")}
+        ${table("Store Returns", data.returns, data.operators, data.returns_total, "Shipped to Amazon (All Orders returns and the Returns tab), by the hour")}
         ${table("Stock Sorting", data.sorting, data.operators, data.sorting_total, "Stock no. put on a stock item, by the hour")}
       </div>`;
   }

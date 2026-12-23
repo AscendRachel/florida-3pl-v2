@@ -236,11 +236,25 @@ export async function mount(el, params, ctx) {
     } catch (e) { toast(e.message, "bad"); }
   }
 
+  // A return (Return to Sender / Return to Amazon / Store Returns): once its label is printed it is marked Shipped to Amazon, as the Scan page does,
+  // so the Dashboard counts it under the operator who printed it. Any other order is only printed.
+  const RETURN_STATUSES = ["return to sender", "return to amazon", "store returns"];
   async function printLabel(n, btn) {
     const r = rows[n];
     btn.disabled = true;
     try {
       await printPages(await labelPages(`/api/label?rn=${r[0]}`));
+      if (RETURN_STATUSES.includes(val(r, "Tracking Status").trim().toLowerCase())) {
+        if (val(r, "Shipped to Amazon") === "TRUE") toast("Printed. It was already marked shipped to Amazon.");
+        else {
+          await api("/api/scan/confirm", { rn: r[0], kind: "return", code: val(r, "Label Number") || "Order Cards", dry: false });
+          r[idx("Shipped to Amazon") + 1] = "TRUE";
+          if (idx("Shipped to Customer") != null) r[idx("Shipped to Customer") + 1] = "FALSE";
+          toast("Printed and marked shipped to Amazon.");
+          const old = el.querySelector(`.ocard[data-n="${n}"]`);
+          if (old) old.outerHTML = card(r, n);
+        }
+      }
     } catch (e) { toast(`PRINT ERROR: ${e.message}`, "bad"); }
     btn.disabled = false;
   }

@@ -106,6 +106,15 @@ async fn by_hour(s: &AppState, stamp: &str, kind: &str, day: &str) -> AppResult<
     Ok(rows.iter().map(|r| (r.try_get_unchecked::<String, _>(0).unwrap_or_default(), r.try_get_unchecked::<String, _>(1).unwrap_or_default(), r.try_get_unchecked::<i64, _>(2).unwrap_or(0))).collect())
 }
 
+/// (hour, operator, count) of the store returns (the Returns tab, STR-…) marked Shipped to Amazon on `day`, by the operator who did it.
+async fn store_returns_by_hour(s: &AppState, day: &str) -> AppResult<Vec<(String, String, i64)>> {
+    let rows = sqlx::query("SELECT DATE_FORMAT(processed_at, '%H'), CAST(processed_by AS CHAR), COUNT(*) FROM returns WHERE shipped = 1 AND DATE(processed_at) = ? GROUP BY 1, 2")
+        .bind(day)
+        .fetch_all(&s.db)
+        .await?;
+    Ok(rows.iter().map(|r| (r.try_get_unchecked::<String, _>(0).unwrap_or_default(), r.try_get_unchecked::<String, _>(1).unwrap_or_default(), r.try_get_unchecked::<i64, _>(2).unwrap_or(0))).collect())
+}
+
 async fn count(s: &AppState, sql: &str, args: &[&str]) -> AppResult<i64> {
     let mut q = sqlx::query(sql);
     for a in args {
@@ -145,7 +154,12 @@ async fn compute(_u: CurrentUser, State(s): State<AppState>, Query(q): Query<Has
     let prev = NaiveDate::parse_from_str(&day, "%Y-%m-%d").map(|d| d - chrono::Duration::days(1)).unwrap_or_default();
     let (usps_from, usps_to) = (format!("{} 14:00", prev.format("%Y-%m-%d")), format!("{day} 14:00"));
     let hourly = hours(&by_hour(&s, "SHIPPED TO  CUSTOMER DATE", "customer", &day).await?, &ops);
-    let store = hours(&by_hour(&s, "SHIPPED TO  AMAZON DATE", "amazon", &day).await?, &ops);
+    // returns shipped to Amazon: the All Orders rows (Return to Sender / Return to Amazon / Store Returns) and the store returns of the Returns tab
+    let mut amazon_rows = by_hour(&s, "SHIPPED TO  AMAZON DATE", "amazon", &day).await?;
+    let store_returns = store_returns_by_hour(&s, &day).await?;
+    let store_returns_n: i64 = store_returns.iter().map(|r| r.2).sum();
+    amazon_rows.extend(store_returns);
+    let store = hours(&amazon_rows, &ops);
     let cards = json!([
         { "key": "estimated", "label": "Estimated Delivery", "n": count(&s, &format!("SELECT COUNT(*) FROM orders_text WHERE {}", on("Delivery Date")), &[&day]).await? },
         { "key": "warehouse", "label": "Total Packages in Warehouse", "note": "right now, not by day", "n": count(&s, &format!(
@@ -163,7 +177,7 @@ async fn compute(_u: CurrentUser, State(s): State<AppState>, Query(q): Query<Has
         // orders that are delivered, refunded, for refund, cancelled or unfulfilled; right now, not by day
         { "key": "sourcetf", "label": "Source Time Frame", "note": "4 or more Source Delivery Days, right now. Not counted: delivered, refunded, for refund, cancelled, unfulfilled", "href": "#orders?show=sourcedays",
           "n": count(&s, "SELECT COUNT(*) FROM orders WHERE source_delivery_days >= 4 AND LOWER(TRIM(IFNULL(source_order_status, ''))) NOT IN ('for refund', 'refunded', 'cancelled', 'unfulfilled', 'delivered')", &[]).await? },
-        { "key": "amazon", "label": "Total Shipped to Amazon", "n": count(&s, &format!("SELECT COUNT(*) FROM orders_text WHERE {}", on("SHIPPED TO  AMAZON DATE")), &[&day]).await? },
+        { "key": "amazon", "label": "Total Shipped to Amazon", "note": "All Orders rows and store returns", "n": count(&s, &format!("SELECT COUNT(*) FROM orders_text WHERE {}", on("SHIPPED TO  AMAZON DATE")), &[&day]).await? + store_returns_n },
     ]);
 
     // the sheet's counter columns (RTS / RTA / Item on Hold / Store Returns / All Orders / Stock Counter): live totals, not by day
